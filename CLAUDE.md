@@ -43,7 +43,9 @@ doc.
   `docs/`: playlist editing shipped in 2.3.0 (`e0b3ad9`). V2.0 needs nothing
   more; V3.0 plans on existing endpoints, measured 2026-11-24 in
   `docs/gateway-contract-renderers.md`. The
-  events, trim and seek it asked for shipped in 2.4.0. Candidates, NOT
+  events, trim and seek it asked for shipped in 2.4.0. Offered, not asked
+  for: reporting its own plays (`POST /api/played`, 2.5.0),
+  `docs/gateway-contract-plays.md`. Candidates, NOT
   agreed: "Go to album / artist" from Now Playing (`/api/track_meta` would
   return `album_key` + `udn`), and smart playlists (needs a design).
 - [x] **3. Read the Safari-tab resume test** (2026-11-24). No: in a plain

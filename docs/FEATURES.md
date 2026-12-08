@@ -106,7 +106,8 @@ POST /api/render_queue {..., shuffle?: source}   the renderer refills itself
 `source` = `{kind: "playlist", id}` | `{kind: "genre", udn, genre}` |
 `{kind: "decade", udn, decade}`. A client that plays through `/stream`
 rather than a renderer queue (rAudio, say) counts plays only if it posts
-`/api/played` itself.
+`/api/played` itself — the rules for that are in
+[gateway-contract-plays.md](gateway-contract-plays.md).
 
 Log lines: `shuffle 🔀 batch N from <kind>`, `shuffle 🔀 new <pool> round R
 for <source>`, `RendererQueue 🔀 BATCH +N from <kind> → M queued`.
