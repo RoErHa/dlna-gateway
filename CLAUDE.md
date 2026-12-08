@@ -49,7 +49,8 @@ doc.
   changed library) is built: `docs/gateway-contract-library-events.md`.
   Its edits note is built too (an edit bumps the generation, album counts
   that agree, RA-98 editing in V3.2): `docs/gateway-contract-edits.md` —
-  root-level files became albums.
+  root-level files became albums. What V3.2 would build on it, incl. the
+  optional 📂 Loose list: `docs/raudio-note-v3.2-edits.md`.
   Candidates, NOT
   agreed: "Go to album / artist" from Now Playing (`/api/track_meta` would
   return `album_key` + `udn`), and smart playlists (needs a design).

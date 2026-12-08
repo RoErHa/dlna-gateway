@@ -4,8 +4,9 @@ Started as rAudio's note `gateway-note-edits.md` (read against gateway 2.6.0,
 2026-12-08); this is that note answered, as built. rAudio never changes the gateway
 (D-76). **Implemented 2026-12-08** on top of 2.6.0. Covered by
 `tests/test_loose_albums.py` (40) and, for the 📂 list below, `tests/test_loose_hints.py`
-(18) and `tests/frontend/test_loose_files.py` (8). Not yet measured on the live gateway: that comes
-after the deploy.
+(18) and `tests/frontend/test_loose_files.py` (8). Deployed the same day and used for real:
+14 edits through the 📂 list took Music from 3 files to check to 0 and Audiobooks from
+8 to 1. What rAudio would build on it in V3.2: [`raudio-note-v3.2-edits.md`](raudio-note-v3.2-edits.md).
 
 | Asked | Built | Where |
 |---|---|---|
