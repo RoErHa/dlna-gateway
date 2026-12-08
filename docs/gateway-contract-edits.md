@@ -3,7 +3,8 @@
 Started as rAudio's note `gateway-note-edits.md` (read against gateway 2.6.0,
 2026-12-08); this is that note answered, as built. rAudio never changes the gateway
 (D-76). **Implemented 2026-12-08** on top of 2.6.0. Covered by
-`tests/test_loose_albums.py` (40). Not yet measured on the live gateway: that comes
+`tests/test_loose_albums.py` (40) and, for the 📂 list below, `tests/test_loose_hints.py`
+(18) and `tests/frontend/test_loose_files.py` (8). Not yet measured on the live gateway: that comes
 after the deploy.
 
 | Asked | Built | Where |
@@ -129,8 +130,38 @@ as before). POST only, behind the request guard, like every write.
 - **V3.2 (RA-98):** build the edit on the contract above. Send only the fields the
   person changed, never `""`. After a 200, use `track` (and `track.album_key` to
   reopen the album if it moved); treat 404 `track_not_found` as "gone, reload".
-- Optional, not asked for: a way to pick the loose files out for clean-up. The PWA
-  gets it first; rAudio can follow in V3.2 once it has been tried there.
+- Optional, not asked for: the 📂 list below, to pick the loose files out for
+  clean-up. The PWA has it (on a Mac only); rAudio can follow in V3.2 once it has
+  been tried there.
+
+## D. `GET /api/loose_files?udn=` — the files to check (offered, not asked for)
+
+Every root-level file of one library, **the doubtful ones first**, then by title:
+
+```json
+{"to_check": 11,
+ "files": [{"url": "…", "title": "Del Amitri, Nothing Ever Happens",
+            "artist": "MongDoubtDave",
+            "album": "MongDoubtDave: Del Amitri, Nothing Ever Happens via SoundCloud.com",
+            "genre": "", "album_key": "~loose:13:MongDoubtDave/…",
+            "hints": [{"code": "artist_in_title", "text": "The title starts with an artist (“Del Amitri”)."},
+                      {"code": "download_label", "text": "The album is a download label (“via SoundCloud.com”)."}],
+            "suggestion": {"artist": "Del Amitri", "title": "Nothing Ever Happens",
+                           "album": "Nothing Ever Happens"}}]}
+```
+
+- `to_check` = files with at least one hint. A file with no hints has `[]` and `{}`.
+- `hints[].code` is fixed: `download_label`, `artist_in_title`, `number_prefix`,
+  `blurb`, `placeholder_artist`, `no_artist`. `text` is for people (English).
+- `suggestion` holds only the fields it would change, never a blank. It may be
+  empty while there are hints: then the words do not say what it should be (two
+  "Audio Book" files today) and a person has to type it.
+- **Nothing is applied by the gateway.** Show the suggestion, let the person save
+  it through `POST /api/edit_track` (above). The list is read again after a save:
+  a fixed file loses its hints and drops down the list.
+- The checks live in the gateway (`dlna_loose_hints.py`) so every client gives the
+  same answers. Missing `udn` → 400 `bad_request`. Not cached by the PWA's
+  Service Worker.
 
 ## How to check it (curl, over Tailscale)
 

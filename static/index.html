@@ -265,6 +265,11 @@
   <div class="modal" style="max-width:380px;width:94%">
     <h2>✏️ Edit Metadata</h2>
     <p class="modal-sub" id="edit-modal-sub">Changes saved to library immediately.</p>
+    <div class="edit-loose" id="edit-loose" hidden>
+      <div class="edit-loose-pos" id="edit-loose-pos"></div>
+      <div class="edit-hint" id="edit-hint"></div>
+      <button class="btn" id="edit-suggest" hidden>Use suggestion</button>
+    </div>
     <div class="edit-field"><label>Title</label><input id="edit-title" type="text" placeholder="Track title"></div>
     <div class="edit-field"><label>Artist</label><input id="edit-artist" type="text" placeholder="Artist name"></div>
     <div class="edit-field"><label>Album</label><input id="edit-album" type="text" placeholder="Album name"></div>
@@ -274,6 +279,7 @@
     <div class="modal-footer">
       <button class="btn" id="edit-cancel">Cancel</button>
       <button class="btn primary" id="edit-save">Save</button>
+      <button class="btn primary" id="edit-save-next" hidden>Save &amp; next ▸</button>
     </div>
   </div>
 </div>

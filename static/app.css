@@ -342,6 +342,14 @@ input[type=range].vol:hover::-webkit-slider-thumb{background:var(--amber)}
 .edit-field label{font-size:var(--fs-micro);color:var(--ink-dim);letter-spacing:.06em;text-transform:uppercase}
 .edit-field input,.edit-field select{background:var(--raised);border:1px solid var(--border);border-radius:var(--r);color:var(--ink);font-family:var(--fm);font-size:12px;padding:7px 10px;outline:none;width:100%;box-sizing:border-box}
 .edit-field input:focus,.edit-field select:focus{border-color:var(--amber)}
+/* 📂 Loose — the edit form's hint box (Mac only). [hidden] must win over .btn's display. */
+.edit-loose{display:flex;flex-direction:column;gap:8px;background:var(--raised);border:1px solid var(--border-hi);border-radius:var(--r);padding:9px 10px;margin:-6px 0 14px}
+.edit-loose[hidden],#edit-suggest[hidden],#edit-save-next[hidden]{display:none}
+.edit-loose-pos{font-size:var(--fs-sub);color:var(--ink-dim)}
+.edit-hint{font-size:var(--fs-sub);color:var(--amber);line-height:1.45}
+#edit-suggest{align-self:flex-start}
+.loose-hint{font-size:var(--fs-micro);color:var(--amber);margin-top:2px;line-height:1.4}
+.loose-intro{padding:10px 14px;font-size:var(--fs-sub);color:var(--ink-dim);line-height:1.45;border-bottom:1px solid var(--border)}
 /* ── Browse mode bar ─────────────────────────────────────────── */
 .browse-modes{display:flex;border-bottom:1px solid var(--border);flex-shrink:0;background:var(--raised)}
 .browse-mode{flex:1;padding:11px 6px;font-size:12px;font-weight:600;font-family:var(--fh);text-align:center;cursor:pointer;color:var(--ink-dim);border-bottom:2px solid transparent;letter-spacing:.02em;transition:color .15s,border-color .15s;-webkit-tap-highlight-color:transparent;user-select:none}

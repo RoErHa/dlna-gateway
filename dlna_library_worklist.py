@@ -18,6 +18,8 @@ import logging
 from dlna_artist_infer import ANON_ARTIST, infer_artist
 from dlna_library_radio import RadioFavouritesMixin
 from dlna_library_sql import UNKNOWN_ARTISTS_PLAYLIST
+from dlna_loose_album import loose_key
+from dlna_loose_hints import check as check_loose
 
 log = logging.getLogger("dlna.library")
 
@@ -159,3 +161,23 @@ class WorklistMixin(RadioFavouritesMixin):
             log.info(f"{UNKNOWN_ARTISTS_PLAYLIST}: +{added} -{pruned} "
                      f"→ {total} track(s) awaiting a hand-written artist")
         return {"added": added, "pruned": pruned, "total": total}
+
+    def loose_files(self, udn: str) -> list:
+        """Every root-level file of `udn` (no folder: its album is its
+        tags, dlna_loose_album) with what looks wrong about its tags and
+        the fix the words decide (dlna_loose_hints). The doubtful ones
+        first, then by title. The second hand-editing worklist, beside
+        "- Unknown Artists -": the PWA's 📂 Loose view (Mac only)."""
+        with self._pool.read() as conn:
+            known = {(r[0] or "").strip().casefold() for r in conn.execute(
+                "SELECT DISTINCT artist FROM tracks WHERE udn=?", (udn,))}
+            rows = [dict(r) for r in conn.execute(
+                "SELECT url, title, artist, album, genre FROM tracks "
+                "WHERE udn=? AND album_key=''", (udn,))]
+        out = []
+        for r in rows:
+            res = check_loose(r["artist"], r["album"], r["title"], known)
+            out.append({**r, "album_key": loose_key(
+                r["artist"], r["album"], r["title"]), **res})
+        out.sort(key=lambda f: (not f["hints"], (f["title"] or "").casefold()))
+        return out

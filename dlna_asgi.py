@@ -67,6 +67,7 @@ from dlna_events import EVENTS
 # ── Re-exports: route handlers + helpers the tests reach for ─────────
 import dlna_asgi_artist  # noqa: F401
 import dlna_asgi_books  # noqa: F401
+import dlna_asgi_loose  # noqa: F401
 import dlna_asgi_shuffle  # noqa: F401
 from dlna_asgi_browse import (  # noqa: F401
     _SSE_HEARTBEAT_SEC, album_favourite_check, album_favourites, album_tracks,
@@ -203,6 +204,7 @@ app.include_router(dlna_asgi_artist.router)
 app.include_router(dlna_asgi_devices.router)
 app.include_router(dlna_asgi_headers.router)
 app.include_router(dlna_asgi_books.router)
+app.include_router(dlna_asgi_loose.router)
 app.include_router(dlna_asgi_shuffle.router)
 app.include_router(dlna_asgi_media.router)
 app.include_router(dlna_asgi_video.router)

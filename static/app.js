@@ -1040,6 +1040,7 @@ function _libraryChanged(udn, gen){
   if(typeof gen!=="number" || gen<=(_libGen[udn]??0)) return;
   _libGen[udn]=gen;
   _dropBrowseCache();
+  delete _looseToCheck[udn];   // the 📂 count is asked again on the next bar
   if(!curServer || curServer.udn!==udn) return;
   const atRoot=!browseNavStack.length && !drillArtist && !drillAlbum;
   if(atRoot) _libUpdBar(true);
@@ -1232,16 +1233,124 @@ function buildLetterBar(){
   const bar = $("letter-bar");
   bar.innerHTML = "";
   // 📖 continue-listening shelf and 🌐 by-language — audiobooks source
-  // only, in front of ⭐.
-  const letters = curServer?.kind==="audiobooks"
-    ? ["📖", "🌐", ...LETTERS] : LETTERS;
+  // only, in front of ⭐. 📂 loose files — on a Mac only, in front of ⭐.
+  const letters = [
+    ...(curServer?.kind==="audiobooks" ? ["📖", "🌐"] : []),
+    ...(_looseEnabled() ? ["📂"] : []),
+    ...LETTERS];
   letters.forEach(l=>{
     const b = document.createElement("button");
     b.className = "letter-btn" + (l===browseLetter?" active":"");
-    b.textContent = l;
+    b.textContent = l==="📂" ? _looseLabel() : l;
+    if(l==="📂") b.title = "Loose files — root-level files whose tags may need fixing";
     b.onclick = ()=>setLetter(l);
     bar.appendChild(b);
   });
+}
+
+// ── 📂 Loose files (2026-12-08, Mac only) ─────────────────────────
+// Files in the ROOT of a library have no folder, so their album is their
+// tags (dlna_loose_album) — a bad tag shows as a bad album. The gateway
+// lists them with what looks wrong and the fix the words decide
+// (/api/loose_files, dlna_loose_hints); the doubtful ones come first.
+// A suggestion only fills the form: a person presses Save. Mac only, by
+// the owner's choice — tag clean-up is desk work. iPadOS also reports a
+// Mac platform, so touch points tell the two apart.
+function _looseEnabled(){
+  const p = navigator.platform
+         || (navigator.userAgentData && navigator.userAgentData.platform) || "";
+  return /mac/i.test(p) && !(navigator.maxTouchPoints > 0);
+}
+let _looseToCheck = {};   // udn → how many still look wrong (undefined = not asked)
+let _looseFiles = [];     // the list on screen, for Save & next
+function _looseLabel(){
+  const udn = curServer && curServer.udn;
+  if(udn && _looseToCheck[udn]===undefined){
+    _looseToCheck[udn] = null;          // asked; don't ask again per rebuild
+    _loadLooseFiles(udn).then(()=>buildLetterBar());
+  }
+  const n = udn ? _looseToCheck[udn] : 0;
+  return n ? `📂 ${n}` : "📂";
+}
+async function _loadLooseFiles(udn){
+  const r = await api(`/api/loose_files?udn=${enc(udn)}`);
+  if(!r) return null;
+  const d = await r.json();
+  _looseToCheck[udn] = d.to_check || 0;
+  return d.files || [];
+}
+async function showLooseFiles(){
+  if(!curServer) return;
+  const files = await _loadLooseFiles(curServer.udn);
+  if(browseLetter!=="📂") return;          // moved on while it loaded
+  buildLetterBar();
+  renderLooseFiles(files);
+}
+function renderLooseFiles(files){
+  const list = $("item-list");
+  list.classList.remove("grid");
+  list.innerHTML = "";
+  if(files===null){ list.innerHTML='<div class="msg">Could not load loose files.</div>'; return; }
+  _looseFiles = files;
+  const intro = document.createElement("div");
+  intro.className = "loose-intro";
+  intro.textContent = files.length
+    ? "Files in the root of the library, with no folder. Their album is their tags — fix the tags and they file themselves. The ones that look wrong come first."
+    : "No loose files: everything in this library sits in a folder.";
+  list.appendChild(intro);
+  files.forEach(f=>{
+    const div = document.createElement("div");
+    div.className = "row loose-row";
+    div.dataset.url = f.url;
+    const flagged = f.hints && f.hints.length;
+    div.innerHTML = `<div class="row-icon">${flagged?"⚠️":"📄"}</div><div class="row-body">`
+      + `<div class="row-title">${esc(f.title||"(no title)")}</div>`
+      + `<div class="row-sub">${esc(f.artist||"—")} · ${esc(f.album||"no album")}</div>`
+      + (flagged ? `<div class="loose-hint">${f.hints.map(h=>esc(h.text)).join(" ")}</div>` : "")
+      + `</div>`;
+    div.addEventListener("click", ()=>openEditModal(f, f));
+    list.appendChild(div);
+  });
+}
+// The edit form's 📂 part: where this file is in the list, what looks
+// wrong, and (when the words decide one) "Use suggestion".
+function _renderLooseBox(){
+  const box = $("edit-loose"), next = $("edit-save-next");
+  if(!box) return;                         // an old cached index.html
+  const f = _editLoose;
+  box.hidden = !f;
+  if(next) next.hidden = !f;
+  if(!f) return;
+  const i = _looseFiles.findIndex(x=>x.url===f.url);
+  $("edit-loose-pos").textContent =
+    `📂 Loose file ${i+1} of ${_looseFiles.length} — no folder, so its album is its tags.`;
+  const hints = (f.hints||[]).map(h=>h.text).join(" ");
+  const sug = f.suggestion && Object.keys(f.suggestion).length;
+  $("edit-hint").textContent = hints
+    ? hints + (sug ? "" : " No suggestion — the words don't say what it should be.")
+    : "Nothing looks wrong.";
+  $("edit-suggest").hidden = !sug;
+}
+function _useLooseSuggestion(){
+  const s = _editLoose && _editLoose.suggestion;
+  if(!s) return;
+  ["title","artist","album","genre"].forEach(k=>{ if(s[k]) $("edit-"+k).value = s[k]; });
+}
+// After a save from the 📂 view: re-read the list (the file may no longer
+// look wrong) and open the next doubtful one after it, or close.
+async function _looseAfterSave(goNext){
+  const done = _editLoose && _editLoose.url;
+  const before = _looseFiles.map(f=>f.url);
+  const files = await _loadLooseFiles(curServer.udn);
+  if(files===null) return;
+  if(browseLetter==="📂") renderLooseFiles(files); else _looseFiles = files;
+  buildLetterBar();
+  if(!goNext) return;
+  const after = before.slice(before.indexOf(done)+1);
+  const next = files.find(f=>f.url!==done && f.hints.length && after.includes(f.url))
+            || files.find(f=>f.url!==done && f.hints.length);
+  if(next) openEditModal(next, next);
+  else toast("✓ All loose files checked", 2600);
 }
 
 async function loadBrowsePage(){
@@ -1286,6 +1395,9 @@ async function loadBrowsePage(){
     renderContinueListening(((await r.json()).positions)||[]);
     return;
   }
+
+  // 📂 — loose files (Mac only): root-level files whose tags may need fixing.
+  if(browseLetter==="📂"){ await showLooseFiles(); return; }
 
   // 🌐 — audiobooks by language (detected from titles; tag/manual win).
   if(browseLetter==="🌐"){
@@ -3625,10 +3737,13 @@ function rebuildOutputSel(upnpData){
 
 // ── Edit metadata modal ───────────────────────────────────────────
 let _editTrack = null;   // track object currently being edited
+let _editLoose = null;   // the 📂 file being edited (hints, suggestion), else null
 
-async function openEditModal(track){
+async function openEditModal(track, loose=null){
   if(!track || !track.url){ toast("No track to edit"); return; }
   _editTrack = track;
+  _editLoose = loose;
+  _renderLooseBox();
   $("edit-title").value  = track.title  || "";
   $("edit-artist").value = track.artist || "";
   $("edit-album").value  = track.album  || "";
@@ -3696,7 +3811,11 @@ $("edit-modal").addEventListener("click", e=>{
   $(id).addEventListener("keydown", e=>{ if(e.key==="Enter") $("edit-save").click(); });
 });
 
-$("edit-save").addEventListener("click", async ()=>{
+$("edit-save").addEventListener("click", ()=>_saveEdit(false));
+bindClick("edit-save-next", ()=>_saveEdit(true));
+bindClick("edit-suggest", _useLooseSuggestion);
+
+async function _saveEdit(goNext){
   if(!_editTrack) return;
   // Parse year — must be a 4-digit int in [1900, 2100] if present.
   const yearRaw = $("edit-year").value.trim();
@@ -3743,6 +3862,7 @@ $("edit-save").addEventListener("click", async ()=>{
   if(!Object.keys(changed).length){
     $("edit-modal").classList.remove("open");
     if(newLang !== langPrefill) toast("✓ Language saved", 2400);
+    if(_editLoose && goNext) await _looseAfterSave(true);
     return;
   }
   changed.url = _editTrack.url;
@@ -3752,6 +3872,13 @@ $("edit-save").addEventListener("click", async ()=>{
   if(!r){ toast("Save failed"); return; }
   const d = await r.json();
   if(d.error){ toast("Error: "+d.error); return; }
+  // Our own edit: the lists we open next must be fresh, but the
+  // "Library updated" bar is for changes made elsewhere — note the
+  // generation the edit produced so its `library` event is not news.
+  if(d.changed && curServer && typeof d.generation==="number"){
+    _libGen[curServer.udn] = Math.max(_libGen[curServer.udn]??0, d.generation);
+    _dropBrowseCache();
+  }
   // Update in-memory track object so UI reflects change immediately
   Object.assign(_editTrack, changed);
   $("edit-modal").classList.remove("open");
@@ -3764,7 +3891,8 @@ $("edit-save").addEventListener("click", async ()=>{
     if(changed.album)  $("np-album").textContent  = changed.album;
     if("year" in changed) _renderNpMeta(npTrack.url);   // refetch + redraw
   }
-});
+  if(_editLoose) await _looseAfterSave(goNext);
+}
 
 // ── Now-playing ⭐ and ＋ buttons ─────────────────────────────────
 $("np-btn-fav").addEventListener("click",()=>{

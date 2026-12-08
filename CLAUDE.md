@@ -123,7 +123,7 @@ of over-target modules is itself capped, so splitting one big file into
 three still-big files cannot pass. A flat 400-line rule was rejected
 because it would fail on day one for 15 modules and be switched off
 within a week. The debt was **paid off on 2026-08-20 (84/84 modules
-within target)** and has stayed paid as the tree grew — **130/130 today** and `over_target` is empty — so the ratchet now behaves
+within target)** and has stayed paid as the tree grew — **132/132 today** and `over_target` is empty — so the ratchet now behaves
 as a flat 400-line limit in practice, without ever having needed a
 flag-day. Every module above the line was split in the refactor series
 that ends at `dlna_providers/localfs.py`; the seams chosen are recorded
@@ -393,6 +393,8 @@ Appium.
 | `dlna_asgi_shuffle.py` | `POST /api/shuffle_batch` + `POST /api/played` (the browser player's plays). Refusals carry a fixed `code`. |
 | `dlna_player_shuffle.py` | `ShuffleMixin` — the renderer queue records each ended track's play/skip (`_note_play`, from `_log_track_end`) and appends the next batch at 2 tracks left (`_maybe_refill`, before SetNext). |
 | `dlna_library_generation.py` | `GenerationMixin` — one number per library (`library_generation`), +1 per scan that CHANGED tracks, bumped inside the scan's own last write; `library_state(udn)` feeds `/api/index/status`. Also +1 per tag edit that changed a value, and `bump_for_urls` for tools (once per run per library). See "A library tells clients it changed". |
+| `dlna_loose_hints.py` | Does a loose file's tagging look wrong, and is there a fix the words DECIDE? Five checks (download label, artist in the title, number in front, blurb after a colon, placeholder artist); a suggestion only where the evidence settles it (a comma splits only on an artist the library holds). Pure. Behind 📂 Loose. `tests/test_loose_hints.py` (18). |
+| `dlna_asgi_loose.py` | `GET /api/loose_files?udn=` — every root-level file with its hints and suggestion, doubtful first, plus `to_check`. Reads only; saving is `POST /api/edit_track`. |
 | `dlna_loose_album.py` | The album of a file with NO folder (a root-level file): its tags, keyed `~loose:<len(artist)>:<artist>/<album or title>`, computed on read. Pure: `album_id_sql` / `loose_match_sql` (SQL) and their twin `loose_key` (Python). See "A file with no folder: the tags decide". |
 | `dlna_generation_check.py` | `CHANGES.check()` turns a generation going up into ONE `library` SSE event: right after each in-process scan, and every `LIBRARY_CHECK_SEC` (30 s) for scans from another process. Deliberately NOT named `dlna_library_*` — that prefix is the LibraryDB family, which may not hold a lock. |
 | `dlna_localfs_autoscan.py` | New files appear by themselves: `AutoScan` switches on the FSEvents watcher per LocalFs root and runs one incremental rescan when files are quiet for `LOCALFS_AUTOSCAN_DELAY_SEC` (60 s). `run_scan` is the ONE way the process scans a root (boot, watcher, rebuild): a per-root lock, then the check. |
@@ -864,6 +866,13 @@ measurements, incidents, the things that bit — are in
   watchdog); `<select>` rebuilds skip identical lists. SSE heartbeat 45 s.
   `<audio preload="auto">` deliberately unchanged.
   `tests/frontend/test_battery.py` (10).
+- **📂 Loose files — on a Mac only** (2026-12-08, the owner's choice: tag
+  clean-up is desk work). `_looseEnabled()` = a Mac platform AND no touch
+  points (iPadOS also says Mac). A letter-bar entry with the count still to
+  check → `/api/loose_files` → rows with their hints; the edit form gains a
+  hint box, "Use suggestion" (fills, never saves) and "Save & next ▸". An
+  own edit records its reply's `generation`, so its `library` event does not
+  raise the "Library updated" bar. `tests/frontend/test_loose_files.py` (8).
 - **MediaSession `playbackState`** is driven off `<audio>` play/pause events
   (single source of truth → dependable one-tap resume on CarPlay / lock
   screen). Hands-free resume after a call is impossible for a web page.

@@ -282,6 +282,39 @@ open native picker). Both now skip the write when nothing changed.
   + decode + the memory held by a rotating layer), but it changes the
   documented `/art` contract, so it's a separate decision.
 
+### 📂 Loose files — fixing root-level tags, on a Mac (2026-12-08)
+
+A file in the root of a library has no folder, so its album is its tags
+(LIBRARY_RULES.md → "A file with no folder: the tags decide") — a bad tag
+shows as a bad album. On 2026-12-08 that was 16 files: three SoundCloud
+downloads whose album was "<uploader>: … via SoundCloud.com", four books
+titled "01 - …", two books by "Audio Book". The 📂 entry picks them out.
+
+- **Mac only, by the owner's choice** — tag clean-up is desk work, and the
+  phone's letter bar is crowded enough. `_looseEnabled()` asks for a Mac
+  platform AND `maxTouchPoints == 0`, because iPadOS reports "MacIntel" as
+  well. `navigator.platform` is read before `userAgentData.platform`: Safari
+  has only the first, and Chromium's second answers with the real OS even
+  where a test has set the first.
+- **The gateway decides what looks wrong** (`/api/loose_files`,
+  `dlna_loose_hints.py`), so rAudio can show the same list in V3.2. The app
+  renders hints and suggestions; it never invents one.
+- **A suggestion only fills the form.** "Use suggestion" writes the fields;
+  Save or "Save & next ▸" posts them through `/api/edit_track`, sending only
+  the fields that changed. After a save the list is read again — the fixed
+  file loses its hints and drops down — and "next" is the first doubtful
+  file after it. The count on the 📂 button is asked for once per source on
+  a Mac and again after a save or a `library` event; never on other devices.
+- **An own edit is not news.** The edit reply carries the library's new
+  `generation`; recording it in `_libGen` means the `library` event the
+  edit itself causes does not raise "Library updated · Refresh" over the
+  list you are working in. The browse cache is still dropped.
+- `index.html` gained `#edit-loose` and `#edit-save-next`, hence APP_CACHE
+  v23. Both are reached through guards (`bindClick`, `if(!box) return`), so
+  an old cached shell still opens the edit form.
+
+`tests/frontend/test_loose_files.py`.
+
 ### MediaSession playback state (CarPlay / lock-screen resume)
 
 `_updateMediaSession` (`static/app.js`) wires the lock-screen / CarPlay

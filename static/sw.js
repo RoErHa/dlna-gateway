@@ -1,4 +1,4 @@
-const APP_CACHE = 'dlna-gw-app-v22';  // v22: index.html gained #libupd-bar (library updated)
+const APP_CACHE = 'dlna-gw-app-v23';  // v23: index.html gained #edit-loose + #edit-save-next (📂 Loose)
 // v17: ℹ️ Artist panel — index.html gained
 //   #np-btn-artist / #artist-modal. Bumped to evict any client holding the OLD
 //   index.html beside the NEW app.js: that pairing threw on the button's

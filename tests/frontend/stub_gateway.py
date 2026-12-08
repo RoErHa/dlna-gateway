@@ -124,6 +124,10 @@ class StubGateway:
         self.book_language_albums: dict[str, list] = {}
         # url → GET /api/book_language body; absent = not a book.
         self.book_language: dict[str, dict] = {}
+        # 📂 loose files per udn (GET /api/loose_files). A POST
+        # /api/edit_track on one of them applies the fields and clears its
+        # hints, as a real fix would.
+        self.loose_files: dict[str, list] = {}
         # captured requests: list of {method, path, query, body, headers}
         self.requests: list[dict] = []
         self._req_lock = threading.Lock()
@@ -453,6 +457,11 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/book_meta_all":
             self._send_json({"books": gw.book_meta})
             return
+        if path == "/api/loose_files":
+            files = gw.loose_files.get(q.get("udn", ""), [])
+            self._send_json({"files": files,
+                             "to_check": sum(1 for f in files if f["hints"])})
+            return
         if path == "/api/book_languages":
             self._send_json({"languages": gw.book_languages})
             return
@@ -667,7 +676,14 @@ class _Handler(BaseHTTPRequestHandler):
                              "language": payload.get("language", "")})
             return
         if path == "/api/edit_track":
-            self._send_json({"ok": True})
+            for files in gw.loose_files.values():
+                for f in files:
+                    if f["url"] == payload.get("url"):
+                        f.update({k: v for k, v in payload.items()
+                                  if k in ("title", "artist", "album", "genre")})
+                        f["hints"], f["suggestion"] = [], {}
+            self._send_json({"ok": True, "changed": True, "generation": 1,
+                             "track": {"url": payload.get("url", "")}})
             return
         if path == "/api/client_log":
             self._send_json({"ok": True})

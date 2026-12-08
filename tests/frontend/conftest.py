@@ -75,6 +75,25 @@ def csp_guard(request):
     _fail_on_csp(violations, request)
 
 
+# The suite must not depend on the machine it runs on (2026-12-08): the
+# 📂 Loose entry shows only on a Mac (app.js `_looseEnabled`), and
+# Playwright's browsers report the HOST's platform. Every page starts as a
+# neutral desktop; tests/frontend/test_loose_files.py sets a Mac (or an
+# iPad) on top — hence `configurable`, or the second define would throw.
+_NEUTRAL_PLATFORM = (
+    "Object.defineProperty(navigator,'platform',"
+    "{get:()=>'Linux x86_64',configurable:true});"
+    "Object.defineProperty(navigator,'maxTouchPoints',"
+    "{get:()=>0,configurable:true});")
+
+
+@pytest.fixture(autouse=True)
+def neutral_platform(request):
+    if "page" in request.fixturenames:
+        request.getfixturevalue("page").add_init_script(_NEUTRAL_PLATFORM)
+    yield
+
+
 def _boot(page, stub):
     errors: list[str] = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
