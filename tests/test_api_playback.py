@@ -610,6 +610,8 @@ class TestIndexRebuildDispatch(unittest.TestCase):
         calls = {}
 
         class FakeLocalFs:
+            udn = "uuid:localfs-test"       # run_scan locks per root
+
             def rescan(self, force=False):
                 calls["force"] = force
                 return {"scanned": 7}

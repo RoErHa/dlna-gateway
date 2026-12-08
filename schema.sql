@@ -78,6 +78,11 @@ CREATE TABLE play_counts (
                     count       INTEGER NOT NULL DEFAULT 0,
                     last_played INTEGER
                 );
+CREATE TABLE library_generation (
+                    udn        TEXT PRIMARY KEY,
+                    generation INTEGER NOT NULL,
+                    changed_at INTEGER NOT NULL
+                );
 CREATE TABLE shuffle_dealt (
                     source   TEXT NOT NULL,
                     pool     TEXT NOT NULL,

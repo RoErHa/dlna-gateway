@@ -170,6 +170,10 @@ def start_background_services(lan_ip: str, port: int, *, probe: str = "") -> Non
 
     # LocalFs provider — wires in the in-process indexer + file server when
     # LOCALFS_MUSIC_ROOT is configured. Additive: UPnP discovery keeps running.
+    # Baseline the library generations BEFORE any boot scan can bump one,
+    # so that scan is announced too; then a 30 s check (dlna_generation_check).
+    from dlna_generation_check import CHANGES
+    CHANGES.start()
     from dlna_localfs_wiring import maybe_start_localfs
     maybe_start_localfs(get_lan_ip)
 

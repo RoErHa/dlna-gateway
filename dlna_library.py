@@ -19,6 +19,7 @@ roles, schema DDL and migrations.
     dlna_library_playlists.py     PlaylistsMixin    playlists (via Collections)
     dlna_library_languages.py     LanguagesMixin    audiobook language (🌐)
     dlna_library_plays.py         PlaysMixin        plays heard + fair-shuffle batches
+    dlna_library_generation.py    GenerationMixin   has this library changed? (+1 per scan)
 
 MIXINS, NOT COLLABORATORS — deliberately. The composed class keeps the
 exact same public surface, so every `DB.<method>` call site (~240 of
@@ -66,6 +67,7 @@ from dlna_library_collections import CollectionsMixin
 from dlna_library_languages import LanguagesMixin
 from dlna_library_migrations import MigrationsMixin
 from dlna_library_plays import PlaysMixin
+from dlna_library_generation import GenerationMixin
 from dlna_library_schema import SchemaMixin
 from dlna_library_tracks import TracksMixin
 from dlna_library_videos import VideosMixin
@@ -90,7 +92,7 @@ log = logging.getLogger("dlna.library")
 class LibraryDB(SchemaMixin, MigrationsMixin, TracksMixin,
                ArtistsMixin, CreditsMixin,
                 BrowseMixin, VideosMixin, CollectionsMixin,
-                LanguagesMixin, PlaysMixin):
+                LanguagesMixin, PlaysMixin, GenerationMixin):
     """
     Thread-safe SQLite wrapper for:
       - Track index (tracks + FTS5)          → TracksMixin / BrowseMixin

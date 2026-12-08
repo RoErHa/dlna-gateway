@@ -210,8 +210,9 @@ async def browse_letter(udn: str = "", mode: str = "artists",
 
 @router.get("/api/index/status")
 async def index_status(udn: str = ""):
-    count = await run_in_threadpool(_st.DB.track_count, udn) if udn else 0
-    return {**_st.INDEXER.state.get(), "db_tracks": count}
+    # db_tracks + the library generation (`library` events, RA-96)
+    state = await run_in_threadpool(_st.DB.library_state, udn)
+    return {**_st.INDEXER.state.get(), **state}
 
 
 @router.get("/api/track_meta")

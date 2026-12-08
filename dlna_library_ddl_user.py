@@ -64,6 +64,17 @@ SCHEMA_USER = """
                 -- R and R-1 are kept. Losing it costs nothing but the
                 -- current round's progress; it lives here so a rebuild
                 -- does not quietly reset that either.
+                -- One number per library that goes up by 1 each time a
+                -- scan CHANGED tracks (2026-12-08, dlna_library_generation),
+                -- so a client can tell the library moved even after
+                -- sleeping through the change. Bumped in the scan's own
+                -- write, so a scan from another process counts too.
+                -- changed_at is SQLite's clock, like last_played.
+                CREATE TABLE IF NOT EXISTS library_generation (
+                    udn        TEXT PRIMARY KEY,
+                    generation INTEGER NOT NULL,
+                    changed_at INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS shuffle_dealt (
                     source   TEXT NOT NULL,
                     pool     TEXT NOT NULL,

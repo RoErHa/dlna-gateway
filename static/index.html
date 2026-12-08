@@ -61,6 +61,16 @@
         <span style="font-size:12px;color:var(--ink-dim);line-height:1.35" id="library-bar-msg"></span>
       </div>
     </div>
+    <!-- Library-updated bar: a scan changed the library while this list was
+         on screen. Never reloads under the person's finger; Refresh does.
+         Same shape as the bars around it. -->
+    <div id="libupd-bar" style="display:none;padding:7px 14px;border-bottom:1px solid var(--border);background:var(--raised);flex-shrink:0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="flex-shrink:0">🆕</span>
+        <span style="flex:1;font-size:12px;color:var(--ink-dim);line-height:1.35">Library updated</span>
+        <button class="btn" id="libupd-refresh" style="font-size:11px;padding:4px 10px" data-act="libRefresh">Refresh</button>
+      </div>
+    </div>
     <!-- Index progress bar -->
     <div id="index-bar" style="display:none;padding:7px 14px;border-bottom:1px solid var(--border);background:var(--raised);flex-shrink:0">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">

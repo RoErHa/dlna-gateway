@@ -45,7 +45,9 @@ doc.
   `docs/gateway-contract-renderers.md`. The
   events, trim and seek it asked for shipped in 2.4.0. Offered, not asked
   for: reporting its own plays (`POST /api/played`, 2.5.0),
-  `docs/gateway-contract-plays.md`. Candidates, NOT
+  `docs/gateway-contract-plays.md`. RA-96 (V3.1, lists that notice a
+  changed library) is built: `docs/gateway-contract-library-events.md`.
+  Candidates, NOT
   agreed: "Go to album / artist" from Now Playing (`/api/track_meta` would
   return `album_key` + `udn`), and smart playlists (needs a design).
 - [x] **3. Read the Safari-tab resume test** (2026-11-24). No: in a plain
@@ -118,7 +120,7 @@ of over-target modules is itself capped, so splitting one big file into
 three still-big files cannot pass. A flat 400-line rule was rejected
 because it would fail on day one for 15 modules and be switched off
 within a week. The debt was **paid off on 2026-08-20 (84/84 modules
-within target)** and has stayed paid as the tree grew — **126/126 today** and `over_target` is empty — so the ratchet now behaves
+within target)** and has stayed paid as the tree grew — **129/129 today** and `over_target` is empty — so the ratchet now behaves
 as a flat 400-line limit in practice, without ever having needed a
 flag-day. Every module above the line was split in the refactor series
 that ends at `dlna_providers/localfs.py`; the seams chosen are recorded
@@ -357,12 +359,12 @@ Appium.
 | `dlna_discovery_ssdp.py` | The SSDP multicast side — periodic M-SEARCH + the NOTIFY listener. Owns the SSDP wire constants. |
 | `dlna_discovery_probe.py` | The non-SSDP fallbacks — TCP/HTTP subnet sweep + the "only scan if SSDP found nothing" guard. Both this and the SSDP module reach `_register_location` through a **deliberately lazy import** (it reads the `_on_server_found` hook the gateway injects at runtime, so the binding must resolve at call time). |
 | `dlna_registry.py` | Data classes + `ServerRegistry` / `RendererRegistry` thread-safe stores |
-| `dlna_library.py` | **Composition root only (~230 lines).** `LibraryDB` is assembled from ten mixins (below) — several of which inherit one more after the size splits, seventeen in the MRO and still disjoint. The `DB`/`INDEXER`/`DEVICE_ROLES`/`ART_FETCHER` singletons are wired here. Until 2026-08-20 this file was **2,912 lines** and `LibraryDB` a 95-method God Object; the split is MIXIN-based precisely so the public `DB.<method>` surface is byte-identical and none of the ~240 call sites changed. |
+| `dlna_library.py` | **Composition root only (~230 lines).** `LibraryDB` is assembled from eleven mixins (below) — several of which inherit one more after the size splits, eighteen in the MRO and still disjoint. The `DB`/`INDEXER`/`DEVICE_ROLES`/`ART_FETCHER` singletons are wired here. Until 2026-08-20 this file was **2,912 lines** and `LibraryDB` a 95-method God Object; the split is MIXIN-based precisely so the public `DB.<method>` surface is byte-identical and none of the ~240 call sites changed. |
 | `dlna_library_sql.py` | Pure helpers shared by the mixins — `_norm_title`, `_dedup_clause`, `_parse_audio_params`, `_is_localfs`, the `_localfs_album_*` SQL fragments, `_dur_to_secs`. Dependency-free ON PURPOSE: a mixin importing them from `dlna_library` would be circular AND would fire the `DB = LibraryDB()` module-level singleton (hence every pending migration on the live DB) as a side effect. `dlna_library` re-exports them all, so `from dlna_library import _dedup_clause` still works. |
 | `dlna_library_schema.py` | `SchemaMixin` — the startup sequence (create → alter → migrate → seed) + the Phase-A album-art sibling backfill. Regenerate `schema.sql` after changes. |
 | `dlna_library_ddl.py` | Composition root for the DDL — `SCHEMA_DDL` (concatenated from the three modules below) + `ADD_COLUMN_SQL`. Split 2026-09-20 at 399/400 lines. No logic. |
 | `dlna_library_ddl_index.py` | The DERIVED half: `tracks`, FTS5 + sync triggers, `localfs_files`, `index_meta`. Every row here is regenerable by re-reading the music. Concatenated FIRST — the FTS triggers reference `tracks`. |
-| `dlna_library_ddl_user.py` | The half that SURVIVES a rebuild — the sixteen tables `clear(udn)` must never touch. Authored by a person, or earned at real cost (Cover Art Archive, lrclib, ~1.2 s per MusicBrainz id). If a table belongs here, adding it to a clear path is data loss, not tidying. |
+| `dlna_library_ddl_user.py` | The half that SURVIVES a rebuild — the seventeen tables `clear(udn)` must never touch. Authored by a person, or earned at real cost (Cover Art Archive, lrclib, ~1.2 s per MusicBrainz id). If a table belongs here, adding it to a clear path is data loss, not tidying. |
 | `dlna_library_ddl_video.py` | GWMovies, geocode cache, location overrides, Immich people. Separate because a different client browses it, a different worker fills it, and it carries the project's only privacy-relevant outbound call. |
 | `dlna_library_migrations.py` | `MigrationsMixin` — the in-place migrations + `repair_fts`/`run_with_fts_heal` (the FTS5 shadow-table corruption recovery). |
 | `dlna_library_unique.py` | `UniqueMigrationsMixin` — the three migrations that WIDEN the `tracks` UNIQUE by rebuilding the table. Grouped because each DROPs the FTS triggers and must recreate them, and all three must run before `tracks_au` is added on top. |
@@ -387,6 +389,9 @@ Appium.
 | `dlna_library_plays.py` | `PlaysMixin` — `record_play`, `favourite_urls`, and `shuffle_batch`, which reads the rounds, picks and stamps the deals in ONE `BEGIN IMMEDIATE` transaction. |
 | `dlna_asgi_shuffle.py` | `POST /api/shuffle_batch` + `POST /api/played` (the browser player's plays). Refusals carry a fixed `code`. |
 | `dlna_player_shuffle.py` | `ShuffleMixin` — the renderer queue records each ended track's play/skip (`_note_play`, from `_log_track_end`) and appends the next batch at 2 tracks left (`_maybe_refill`, before SetNext). |
+| `dlna_library_generation.py` | `GenerationMixin` — one number per library (`library_generation`), +1 per scan that CHANGED tracks, bumped inside the scan's own last write; `library_state(udn)` feeds `/api/index/status`. See "A library tells clients it changed". |
+| `dlna_generation_check.py` | `CHANGES.check()` turns a generation going up into ONE `library` SSE event: right after each in-process scan, and every `LIBRARY_CHECK_SEC` (30 s) for scans from another process. Deliberately NOT named `dlna_library_*` — that prefix is the LibraryDB family, which may not hold a lock. |
+| `dlna_localfs_autoscan.py` | New files appear by themselves: `AutoScan` switches on the FSEvents watcher per LocalFs root and runs one incremental rescan when files are quiet for `LOCALFS_AUTOSCAN_DELAY_SEC` (60 s). `run_scan` is the ONE way the process scans a root (boot, watcher, rebuild): a per-root lock, then the check. |
 | `dlna_asgi_books.py` | `GET /api/book_languages` + `GET /api/book_language_albums` — the 🌐 view. Its own module because `dlna_asgi_browse.py` sits at its budget. |
 | `dlna_library_playlists.py` | `PlaylistsMixin` — track playlists incl. ⭐ Favourites: rename / add several / remove several / reorder (`docs/gateway-contract-playlists.md`). Order is `position`; a row without one shows last, and `_next_position` numbers such rows BEFORE adding, or the new track would land ahead of them. `pl_rename` is the one rename rule (HTTP + Subsonic): Favourites and the worklist are protected, the worklist's name in BOTH directions because its sync deletes rows from whatever carries it. Every look-then-write opens `BEGIN IMMEDIATE` — the pool lock only covers this process. `tests/test_playlist_editing.py` (45). |
 | `dlna_library_collections.py` | `CollectionsMixin` — album favourites, lyrics, audiobook positions, book metadata, device roles. **The invariant this module exists to protect: none of these tables is touched by `clear(udn)`.** |
@@ -614,6 +619,9 @@ play_counts(url, count, last_played)
   PRIMARY KEY (url)
   What was HEARD (2026-12-08): > 20 s = count+1 + last_played, a quick ⏭ =
   last_played only (LibraryDB.record_play). Persists across rebuild-index.
+library_generation(udn, generation, changed_at)
+  PRIMARY KEY (udn) — +1 per scan that changed tracks; changed_at from
+  SQLite's clock. Survives clear(udn). See "A library tells clients it changed".
 shuffle_dealt(source, pool, url, round, dealt_at)
   PRIMARY KEY (source, pool, url, round) — fair shuffle's rounds per source
   ('playlist:<id>' | 'genre:<udn>:<g>' | 'decade:<udn>:<d>') and pool
@@ -668,6 +676,20 @@ the obvious way and broke something else.
   registry is deliberately NOT read as "nothing is live" (boot window).
   Favourites/Playlists are not gated. `tests/test_localfs_wiring.py` (18),
   `tests/test_upnp_music_liveness.py` (16).
+- **A library tells clients it changed** (2026-12-08, rAudio RA-96;
+  `docs/gateway-contract-library-events.md`). `library_generation` goes up by
+  ONE per scan that changed tracks — counted from rows that really changed
+  (`upsert_tracks` returns inserted + refreshed, the DELETE's rowcount), so a
+  forced rebuild of an untouched library or a touched-not-retagged file
+  bumps NOTHING; don't go back to the rescan's `new`/`changed` stats, which
+  count every file on a force. Bumped in `_rescan_finalize`, with the cache
+  rows. Exposed on `/api/index/status?udn=` (`generation`, `changed_at`),
+  every `/api/servers` row, and as one `library` SSE event. New audio under a
+  music/audiobook root is scanned by itself 60 s after it settles
+  (`dlna_localfs_autoscan`). The PWA drops its cached browse responses and
+  shows "Library updated · Refresh" over the root list — never reloads it by
+  itself. `tests/test_library_changes.py` (23),
+  `tests/frontend/test_library_updated.py` (8).
 - **A missing root is a WAITING root** (2026-09-12, `dlna_localfs_watch.py`).
   Roots register with `WATCH`; absent ones are re-checked every
   `LOCALFS_ROOT_RECHECK_SEC` (30 s) on a thread that retires when nothing

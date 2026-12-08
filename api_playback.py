@@ -73,6 +73,7 @@ from api_playback_meta import (  # noqa: F401
 )
 import api_playback_state as _st
 import dlna_shuffle
+from dlna_localfs_autoscan import run_scan
 from dlna_player_policy import clean_tracks
 from api_playback_state import (  # noqa: F401
     DB,
@@ -135,8 +136,7 @@ def renderer_state(h, params):
 
 def index_status(h, params):
     udn   = params.get("udn", "")
-    count = _st.DB.track_count(udn) if udn else 0
-    h._json(200, {**_st.INDEXER.state.get(), "db_tracks": count})
+    h._json(200, {**_st.INDEXER.state.get(), **_st.DB.library_state(udn)})
 
 
 # AcoustID enrichment is fully removed in 2.0 (Option A: beets is the sole
@@ -165,7 +165,7 @@ def index_rebuild(h, params):
             try:
                 _st.INDEXER.state.update(status="running", progress=0, total=0,
                                      tracks=0, server=srv.name, error="")
-                stats = provider.rescan(force=True)
+                stats = run_scan(provider, force=True)   # locked + announced
                 _st.INDEXER.state.update(status="idle",
                                      tracks=stats.get("scanned", 0), error="")
                 log.info(f"LocalFs rebuild complete for {srv.name}: {stats}")

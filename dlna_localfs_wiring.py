@@ -169,10 +169,14 @@ class _LocalFsWiring:
         # Background initial scan — same lazy posture as the other
         # boot-time mop-ups, so the gateway never blocks on a big tree.
         # Guarded on its own: one unreadable library must not cost the
-        # other its index.
+        # other its index. The watcher starts FIRST, so a file that lands
+        # while the initial walk is under way is still picked up after it.
+        from dlna_localfs_autoscan import AutoScan, run_scan
+        AutoScan(prov, name).start()
+
         def _scan():
             try:
-                log.info(f"{name} initial scan complete: {prov.rescan()}")
+                log.info(f"{name} initial scan complete: {run_scan(prov)}")
             except Exception as e:                            # noqa: BLE001
                 log.exception(f"{name} initial scan failed: {e}")
         threading.Thread(target=_scan, daemon=True,

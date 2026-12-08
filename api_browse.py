@@ -27,6 +27,7 @@ def servers_payload():
     source of truth during the 2.0 migration."""
     now = time.time()
     result = []
+    gens = DB.generations()
     for s in SERVERS.all():
         if RENDERERS.get(s.udn):
             continue
@@ -51,6 +52,9 @@ def servers_payload():
             d["kind"] = "music"
         d["tracks"] = DB.track_count(s.udn)
         d["albums"] = DB.album_count(s.udn)
+        # +1 per scan that changed tracks: a client that loaded its lists at
+        # a lower number knows they are stale (dlna_library_generation).
+        d["generation"] = gens.get(s.udn, (0, None))[0]
         result.append(d)
     return result
 

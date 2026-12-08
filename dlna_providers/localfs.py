@@ -229,13 +229,13 @@ class LocalFsProvider(ReadMixin):
         # delete removed. Existing upsert_tracks already wraps its
         # own write in a transaction; the cache write goes through
         # the same write-pool connection.
-        if new_rows:
-            self._library.upsert_tracks(self.udn, new_rows)
+        # Rows that really changed (a force rescan of an untouched tree: 0).
+        changed = self._library.upsert_tracks(self.udn, new_rows) if new_rows else 0
         # The removed-paths DELETE below fires the FTS delete triggers —
         # heal-and-retry on the recurring shadow-table corruption (see
         # LibraryDB.run_with_fts_heal). Retry-safe: REPLACE/DELETE/UPDATE.
         self._library.run_with_fts_heal(
-            self._rescan_finalize, cache_writes, removed_paths)
+            self._rescan_finalize, cache_writes, removed_paths, changed)
         if self._collect_unknown_artists:
             # Never let this fail a scan: the index is the product, the
             # worklist is a convenience laid on top of it.
@@ -248,7 +248,12 @@ class LocalFsProvider(ReadMixin):
         log.info(f"LocalFs rescan complete: {stats}")
         return stats
 
-    def _rescan_finalize(self, cache_writes, removed_paths):
+    def _rescan_finalize(self, cache_writes, removed_paths, changed=0):
+        """The scan's last write. The library generation is bumped HERE,
+        with the cache rows that make the scan's changes permanent: the
+        upsert before it is its own write, but until this one commits the
+        next scan re-reads those files, so a change is never lost unbumped
+        — short of a crash between the two (then it shows at the next)."""
         with self._library._pool.write() as conn:
             if cache_writes:
                 conn.executemany(
@@ -263,10 +268,10 @@ class LocalFsProvider(ReadMixin):
                 # Drop the corresponding tracks rows — keep our view
                 # of library.db consistent with the filesystem.
                 # Match on file_path since track URLs are synthetic.
-                conn.execute(
+                changed += conn.execute(
                     f"DELETE FROM tracks WHERE udn=? AND file_path IN "
                     f"({ph})",
-                    [self.udn] + removed_paths)
+                    [self.udn] + removed_paths).rowcount
 
             # Self-heal stream URLs. The per-file URL is only (re)written
             # for new/changed rows above — so an "unchanged" row whose URL
@@ -333,6 +338,8 @@ class LocalFsProvider(ReadMixin):
                 conn.executemany(
                     "UPDATE tracks SET album_key=? WHERE id=?", ak_writes)
                 log.info(f"LocalFs backfilled {len(ak_writes)} album_key(s)")
+            if changed:
+                self._library.bump_generation(conn, self.udn)
 
     # ── Internal helpers ─────────────────────────────────────────
 

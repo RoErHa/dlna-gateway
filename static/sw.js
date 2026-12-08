@@ -1,4 +1,4 @@
-const APP_CACHE = 'dlna-gw-app-v21';  // v21: fonts served locally, not by Google
+const APP_CACHE = 'dlna-gw-app-v22';  // v22: index.html gained #libupd-bar (library updated)
 // v17: ℹ️ Artist panel — index.html gained
 //   #np-btn-artist / #artist-modal. Bumped to evict any client holding the OLD
 //   index.html beside the NEW app.js: that pairing threw on the button's

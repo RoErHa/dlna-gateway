@@ -24,6 +24,7 @@ const ACTIONS={
   showTab:a=>showTab(a), mobileTab:a=>mobileTab(a),
   setBrowseMode:a=>setBrowseMode(a), drillBack:()=>drillBack(),
   reindex:()=>reindex(), showPlaylists:()=>showPlaylists(),
+  libRefresh:()=>libRefresh(),
   newPlaylist:()=>newPlaylist(), startRadio:()=>startRadio(),
   selectSource:v=>selectSource(v),
   openNowPlaying:()=>{ mobileTab("nowplaying"); $("bnav-nowplaying").classList.add("active"); },
@@ -1026,6 +1027,42 @@ let renderers = {};   // udn → MediaRenderer
 // seventeen hours behind one WARNING nobody was looking at.
 // Rendered from /api/libraries (authoritative on load) and refreshed
 // by the `libraries` SSE event (instant when a drive comes or goes).
+// ── Library updated (2026-12-08) ─────────────────────────────────
+// The gateway counts each scan that changed tracks (`generation` per
+// library, on /api/servers and in `library` SSE events). A higher number
+// than the one we loaded our lists at means they are stale. Rules, the
+// same as rAudio's: a list is never reloaded under the person's finger.
+// The cached browse responses are dropped at once, so every list opened
+// from now on is fresh — that is the quiet reload for lists off screen;
+// the root list ON screen gets the "Library updated · Refresh" bar.
+let _libGen={};   // udn → generation our lists were loaded at
+function _libraryChanged(udn, gen){
+  if(typeof gen!=="number" || gen<=(_libGen[udn]??0)) return;
+  _libGen[udn]=gen;
+  _dropBrowseCache();
+  if(!curServer || curServer.udn!==udn) return;
+  const atRoot=!browseNavStack.length && !drillArtist && !drillAlbum;
+  if(atRoot) _libUpdBar(true);
+}
+// Guarded: an old cached index.html (no #libupd-bar) must not break browse.
+function _libUpdBar(show){
+  const b=$("libupd-bar");
+  if(b) b.style.display=show?"block":"none";
+}
+function _dropBrowseCache(){
+  // The SW's stale-while-revalidate tier would otherwise answer the next
+  // open with the old list first. Pages share CacheStorage with the SW.
+  try{
+    if(!("caches" in window)) return;
+    caches.keys().then(ks=>ks.filter(k=>k.startsWith("dlna-gw-api"))
+      .forEach(k=>caches.delete(k))).catch(()=>{});
+  }catch(e){ /* no CacheStorage (private mode) — nothing cached either */ }
+}
+function libRefresh(){
+  _libUpdBar(false);
+  loadBrowsePage();
+}
+
 async function refreshLibraries(){
   const r=await api("/api/libraries");if(!r)return;
   let rows;
@@ -1051,6 +1088,13 @@ async function refreshServers(){
   const r=await api("/api/servers");if(!r)return;
   const data=await r.json();
   servers={};data.forEach(s=>servers[s.udn]=s);
+  // The generation is also how a change we slept through is noticed:
+  // remember it on first sight, react when it is higher than remembered.
+  data.forEach(s=>{
+    if(typeof s.generation!=="number") return;
+    if(_libGen[s.udn]===undefined) _libGen[s.udn]=s.generation;
+    else _libraryChanged(s.udn, s.generation);
+  });
   // Adopt the first known server on first sight; otherwise keep the
   // user's chosen source and just refresh its online flag etc.
   if(!curServer && data.length){
@@ -1202,6 +1246,7 @@ function buildLetterBar(){
 
 async function loadBrowsePage(){
   if(!curServer) return;
+  _libUpdBar(false);   // whatever loads now is fresh
   showSpinner($("item-list"));
   $("browse-back").style.display        = "none";
   $("browse-section-hdr").style.display = "none";
@@ -3370,6 +3415,11 @@ function initEventSource(){
     _es.addEventListener("index",   ()=>kickPoll("index"));
     _es.addEventListener("devices", ()=>{refreshServers();refreshRenderers();});
     _es.addEventListener("libraries", ()=>{refreshLibraries();refreshServers();});
+    // A scan changed a library (+1 generation): mark lists stale, refresh counts.
+    _es.addEventListener("library", e=>{
+      let d={}; try{ d=JSON.parse(e.data); }catch(err){ return; }
+      _libraryChanged(d.udn, d.generation); refreshServers();
+    });
     // Transient drop — EventSource retries on its own. Until it's back the
     // polls must carry the load again, so drop out of the SSE-backed tier.
     _es.onerror=()=>{ _sseUp=false; _rearmPolls(); };

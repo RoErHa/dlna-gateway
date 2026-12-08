@@ -56,7 +56,10 @@ class TracksMixin(OverridesMixin):
         Insert tracks for `udn`; duplicates are skipped by the wide
         UNIQUE and by UNIQUE(udn, url).
 
-        Returns number of rows actually inserted.
+        Returns the number of rows that actually CHANGED: inserted, or an
+        existing row whose metadata differed (the change-guard below). A
+        force rescan of an untouched library therefore returns 0 — which
+        is what lets it leave the library generation alone.
         """
         if not tracks:
             return 0
@@ -195,8 +198,7 @@ class TracksMixin(OverridesMixin):
                 log.info(f"album_art [{udn[:12]}…]: harvested={harvested} "
                          f"album(s), filled={filled} track(s)")
 
-            inserted = inserted  # already captured above
-        return inserted
+        return inserted + refreshed
     def clear(self, udn: str):
         """
         Wipe track index for this UDN. Playlists untouched.

@@ -230,6 +230,10 @@ class Indexer:
 
             self.library.mark_indexed(udn)
             self.library.rebuild_fts()
+            # A crawl replaces the whole index, so it always counts as a
+            # change (it cannot cheaply tell an identical one apart).
+            self.library.bump_generation_now(udn)
+            _library_changed()
 
             actual  = self.library.track_count(udn)
             n_albums = self.library.album_count(udn)
@@ -264,3 +268,12 @@ class Indexer:
             # other exception (or a malformed error on the retry) is
             # logged + state-updated by _run's outer except.
             raise
+
+
+def _library_changed():
+    """Tell connected clients now, rather than at the next 30 s check."""
+    try:
+        from dlna_generation_check import CHANGES
+        CHANGES.check()
+    except Exception as e:                                    # noqa: BLE001
+        log.debug(f"library-change check skipped ({e})")
