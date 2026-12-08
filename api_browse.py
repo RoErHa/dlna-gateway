@@ -121,18 +121,17 @@ def artists(h, params):
 
 
 def radio(h, params):
-    """Return a batch of tracks for the Radio feature, biased toward
-    lowest play count so the same 100 don't keep surfacing. Each
-    returned URL's play_count is incremented server-side so the next
-    call picks fresher material."""
+    """Return a batch of tracks for the Radio feature, the least-heard
+    first (never played, then longest since played, then fewest plays), so
+    the same 100 don't keep surfacing. Read-only since 2026-12-08: what you
+    actually hear is counted as it plays, not when it is picked."""
     code, body = radio_payload(params)
     h._json(code, body)
 
 
 def radio_payload(params) -> tuple:
     """Core of GET /api/radio → (status, body). Shared by the legacy handler
-    and the 2.0 native route. Note: radio_tracks() bumps play_counts, so this
-    has a side effect — it runs once per call on either path, never both."""
+    and the 2.0 native route."""
     udn = params.get("udn", "")
     if not udn:
         return 400, {"error": "Missing udn"}

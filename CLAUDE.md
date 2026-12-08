@@ -116,7 +116,7 @@ of over-target modules is itself capped, so splitting one big file into
 three still-big files cannot pass. A flat 400-line rule was rejected
 because it would fail on day one for 15 modules and be switched off
 within a week. The debt was **paid off on 2026-08-20 (84/84 modules
-within target)** and has stayed paid as the tree grew — **122/122 today** and `over_target` is empty — so the ratchet now behaves
+within target)** and has stayed paid as the tree grew — **126/126 today** and `over_target` is empty — so the ratchet now behaves
 as a flat 400-line limit in practice, without ever having needed a
 flag-day. Every module above the line was split in the refactor series
 that ends at `dlna_providers/localfs.py`; the seams chosen are recorded
@@ -355,12 +355,12 @@ Appium.
 | `dlna_discovery_ssdp.py` | The SSDP multicast side — periodic M-SEARCH + the NOTIFY listener. Owns the SSDP wire constants. |
 | `dlna_discovery_probe.py` | The non-SSDP fallbacks — TCP/HTTP subnet sweep + the "only scan if SSDP found nothing" guard. Both this and the SSDP module reach `_register_location` through a **deliberately lazy import** (it reads the `_on_server_found` hook the gateway injects at runtime, so the binding must resolve at call time). |
 | `dlna_registry.py` | Data classes + `ServerRegistry` / `RendererRegistry` thread-safe stores |
-| `dlna_library.py` | **Composition root only (~230 lines).** `LibraryDB` is assembled from nine mixins (below) — several of which inherit one more after the size splits, sixteen in the MRO and still disjoint. The `DB`/`INDEXER`/`DEVICE_ROLES`/`ART_FETCHER` singletons are wired here. Until 2026-08-20 this file was **2,912 lines** and `LibraryDB` a 95-method God Object; the split is MIXIN-based precisely so the public `DB.<method>` surface is byte-identical and none of the ~240 call sites changed. |
+| `dlna_library.py` | **Composition root only (~230 lines).** `LibraryDB` is assembled from ten mixins (below) — several of which inherit one more after the size splits, seventeen in the MRO and still disjoint. The `DB`/`INDEXER`/`DEVICE_ROLES`/`ART_FETCHER` singletons are wired here. Until 2026-08-20 this file was **2,912 lines** and `LibraryDB` a 95-method God Object; the split is MIXIN-based precisely so the public `DB.<method>` surface is byte-identical and none of the ~240 call sites changed. |
 | `dlna_library_sql.py` | Pure helpers shared by the mixins — `_norm_title`, `_dedup_clause`, `_parse_audio_params`, `_is_localfs`, the `_localfs_album_*` SQL fragments, `_dur_to_secs`. Dependency-free ON PURPOSE: a mixin importing them from `dlna_library` would be circular AND would fire the `DB = LibraryDB()` module-level singleton (hence every pending migration on the live DB) as a side effect. `dlna_library` re-exports them all, so `from dlna_library import _dedup_clause` still works. |
 | `dlna_library_schema.py` | `SchemaMixin` — the startup sequence (create → alter → migrate → seed) + the Phase-A album-art sibling backfill. Regenerate `schema.sql` after changes. |
 | `dlna_library_ddl.py` | Composition root for the DDL — `SCHEMA_DDL` (concatenated from the three modules below) + `ADD_COLUMN_SQL`. Split 2026-09-20 at 399/400 lines. No logic. |
 | `dlna_library_ddl_index.py` | The DERIVED half: `tracks`, FTS5 + sync triggers, `localfs_files`, `index_meta`. Every row here is regenerable by re-reading the music. Concatenated FIRST — the FTS triggers reference `tracks`. |
-| `dlna_library_ddl_user.py` | The half that SURVIVES a rebuild — the thirteen tables `clear(udn)` must never touch. Authored by a person, or earned at real cost (Cover Art Archive, lrclib, ~1.2 s per MusicBrainz id). If a table belongs here, adding it to a clear path is data loss, not tidying. |
+| `dlna_library_ddl_user.py` | The half that SURVIVES a rebuild — the sixteen tables `clear(udn)` must never touch. Authored by a person, or earned at real cost (Cover Art Archive, lrclib, ~1.2 s per MusicBrainz id). If a table belongs here, adding it to a clear path is data loss, not tidying. |
 | `dlna_library_ddl_video.py` | GWMovies, geocode cache, location overrides, Immich people. Separate because a different client browses it, a different worker fills it, and it carries the project's only privacy-relevant outbound call. |
 | `dlna_library_migrations.py` | `MigrationsMixin` — the in-place migrations + `repair_fts`/`run_with_fts_heal` (the FTS5 shadow-table corruption recovery). |
 | `dlna_library_unique.py` | `UniqueMigrationsMixin` — the three migrations that WIDEN the `tracks` UNIQUE by rebuilding the table. Grouped because each DROPs the FTS triggers and must recreate them, and all three must run before `tracks_au` is added on top. |
@@ -381,6 +381,10 @@ Appium.
 | `dlna_library_languages.py` | `LanguagesMixin` — which language each audiobook is in, for the PWA's 🌐 letter-bar entry. ASSERTED languages (a file tag, or set by hand) live in `book_language`; a DETECTED one is derived on every read and never stored. See **[Audiobooks by language](docs/AUDIOBOOKS.md#audiobooks-by-language--the--entry-2026-10-12)**. |
 | `dlna_book_language.py` | The pure decision "what language is this book written in?" over its path, album tag and chapter titles — and `normalize_language`, which turns a tag value or a typed code into ISO 639-1. Refuses rather than guesses: a book the words do not decide is Unknown. |
 | `dlna_book_key.py` | Which resume slot an audiobook file belongs to: its folder, or `<folder> ▸ <title>` when the folder holds SEVERAL books (the Poirot folder is 27). Tags are normalised first (digits, disc/part/season words, filler words dropped) so `(disk 1…10)` stays one book; split only when 2+ titles survive. Shared by `album_tracks` (`book_key` on every row), the Naim monitor and Subsonic bookmarks — they must agree or a bookmark is lost between surfaces. `position_get(<folder>)` answers with the newest book in it. `tests/test_book_key.py` (18), `tests/frontend/test_book_key.py` (5). |
+| `dlna_shuffle.py` | Fair shuffle's rules, pure: what a play is (`play_outcome`, > 20 s; a quick ⏭ is a skip), the batch (`pick_batch`: rounds, owed tracks, 3 favourite places in their own round, longest-unplayed order) and `spread_artists`. See "Smaller library features". |
+| `dlna_library_plays.py` | `PlaysMixin` — `record_play`, `favourite_urls`, and `shuffle_batch`, which reads the rounds, picks and stamps the deals in ONE `BEGIN IMMEDIATE` transaction. |
+| `dlna_asgi_shuffle.py` | `POST /api/shuffle_batch` + `POST /api/played` (the browser player's plays). Refusals carry a fixed `code`. |
+| `dlna_player_shuffle.py` | `ShuffleMixin` — the renderer queue records each ended track's play/skip (`_note_play`, from `_log_track_end`) and appends the next batch at 2 tracks left (`_maybe_refill`, before SetNext). |
 | `dlna_asgi_books.py` | `GET /api/book_languages` + `GET /api/book_language_albums` — the 🌐 view. Its own module because `dlna_asgi_browse.py` sits at its budget. |
 | `dlna_library_playlists.py` | `PlaylistsMixin` — track playlists incl. ⭐ Favourites: rename / add several / remove several / reorder (`docs/gateway-contract-playlists.md`). Order is `position`; a row without one shows last, and `_next_position` numbers such rows BEFORE adding, or the new track would land ahead of them. `pl_rename` is the one rename rule (HTTP + Subsonic): Favourites and the worklist are protected, the worklist's name in BOTH directions because its sync deletes rows from whatever carries it. Every look-then-write opens `BEGIN IMMEDIATE` — the pool lock only covers this process. `tests/test_playlist_editing.py` (45). |
 | `dlna_library_collections.py` | `CollectionsMixin` — album favourites, lyrics, audiobook positions, book metadata, device roles. **The invariant this module exists to protect: none of these tables is touched by `clear(udn)`.** |
@@ -606,7 +610,12 @@ track_credits(url, composer, lyricist, work_mbid, source, fetched_at)
   filling gaps here, not correcting what the owner has.
 play_counts(url, count, last_played)
   PRIMARY KEY (url)
-  Incremented by LibraryDB.radio_tracks(); persists across rebuild-index.
+  What was HEARD (2026-12-08): > 20 s = count+1 + last_played, a quick ⏭ =
+  last_played only (LibraryDB.record_play). Persists across rebuild-index.
+shuffle_dealt(source, pool, url, round, dealt_at)
+  PRIMARY KEY (source, pool, url, round) — fair shuffle's rounds per source
+  ('playlist:<id>' | 'genre:<udn>:<g>' | 'decade:<udn>:<d>') and pool
+  ('fav' | 'all'); rounds R and R-1 only. Survives clear(udn).
 playback_positions(album_key, url, position_sec, duration_sec, finished, updated_at)
   PRIMARY KEY (album_key) — audiobook resume: ONE row per book (its
   folder, or `<folder> ▸ <title>` for one book of a folder holding
@@ -1413,6 +1422,7 @@ RendererQueue ✗ SEND FAILED [idx/total] 'title' — SetURI/Play returned False
 RendererQueue ⚠ ABORT N consecutive send failures — stopping queue
 RendererQueue ⚠ WATCHDOG [idx/total] 'title' — renderer state 'UNREACHABLE' …; advancing
 RendererQueue ⚠ ABORT renderer out of contact (state UNREACHABLE) for >300s — stopping queue
+RendererQueue 🔀 BATCH +20 from playlist → 40 queued      (fair shuffle refill)
 ```
 
 Reason tags on END lines:
@@ -1476,15 +1486,29 @@ send.
 
 Track durations in `playlist_tracks` are stored as TEXT in UPnP `H:MM:SS(.fff)` format, NOT as seconds. `_dur_to_sec()` in `dlna_player.py` tolerates every format the DB stores (int, float, empty/None, `H:MM:SS.fff`, `MM:SS`, malformed strings → 0). Prior to 2026-04-23 this was `int(dur)` and blew up silently inside the daemon thread, killing playback before SetURI was ever sent. Regression-guarded by `tests/test_player.py::TestDurToSec` and `TestRendererQueueDurationSafety`.
 
-## Smaller library features — play counts, lyrics, album favourites
+## Smaller library features — play counts, fair shuffle, lyrics, album favourites
 
 Full specs (tables, endpoints, UI): **[docs/FEATURES.md](docs/FEATURES.md)**.
-All three tables survive `clear(udn)` / rebuild-index, like `album_art`.
+All these tables survive `clear(udn)` / rebuild-index, like `album_art`.
 
-- **Radio play-count bias** — `GET /api/radio` → `LibraryDB.radio_tracks`
-  orders by `COALESCE(play_counts.count,0) ASC, RANDOM()` and bumps the
-  picked URLs. Only `/api/radio` (and Subsonic scrobble) increment.
-  Reset: `DELETE FROM play_counts`. `tests/test_library.py::TestRadioPlayCountBias`.
+- **Play counts = what was HEARD** (2026-12-08, `dlna_shuffle.play_outcome`).
+  More than 20 s is a play (`count + 1`, `last_played`); ⏭ before that is a
+  skip (`last_played` only — back of the line). Recorded by the renderer
+  queue at each END, by the PWA (`POST /api/played`, at the 20 s mark) and
+  by Subsonic scrobble; never for audiobooks or radio streams. 📻 Radio
+  PICKING no longer counts (it used to add 1 per pick, heard or not — the
+  owner reset the table when this shipped); it orders least-heard first.
+  `tests/test_library.py::TestRadioPlayCountBias`.
+- **Fair shuffle** (2026-12-08) — 🔀 on a playlist, genre or decade (never
+  an album) plays gateway-chosen batches of 20 (`POST /api/shuffle_batch`;
+  the renderer queue refills itself from `render_queue`'s `shuffle` source),
+  the next batch added once 18 have played. Each source deals in ROUNDS
+  (`shuffle_dealt`): every track once before any twice; inside a round,
+  never played → longest since played → fewest plays → chance. Favourites
+  of that list get 3 places in a round of their own; no artist twice in a
+  row. "Longest unplayed" ALONE drifts (a 6-play gap in 240 plays) — the
+  rounds are what keep a list within 1 play; don't remove them.
+  `tests/test_shuffle.py` (56), `tests/frontend/test_fair_shuffle.py`.
 - **Lyrics (lrclib)** — `GET /api/lyrics?url=` contacts lrclib at most once
   per URL: positive AND `notfound` results are cached forever; a 502 (provider
   unreachable) is NOT cached. Retry one:

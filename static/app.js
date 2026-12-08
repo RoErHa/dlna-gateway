@@ -801,7 +801,7 @@ function _updateMediaSession(t, idx){
     else{browserAudio.currentTime=0;}
   });
   navigator.mediaSession.setActionHandler("nexttrack", ()=>{
-    if(browserIdx<browserQueue.length-1){browserIdx++;_browserPlayIdx(browserIdx);}
+    if(browserIdx<browserQueue.length-1){_playRepSkip();browserIdx++;_browserPlayIdx(browserIdx);}
   });
   // Position state — enables lock screen / CarPlay scrubber
   const dur = browserAudio.duration;
@@ -833,6 +833,8 @@ browserAudio.addEventListener("timeupdate",()=>{
 function _browserPlayIdx(idx){
   const t=browserQueue[idx];if(!t)return;
   _libHold=null;   // any new play attempt supersedes a hold (a failure re-holds)
+  _playRepStart(t);
+  _shuffleMaybeRefill(idx);
   _stallWatchdogStop();
   _renderLibraryBar();
   browserAudio.src=`/stream?url=${enc(t.url)}`;
@@ -858,6 +860,73 @@ function _browserPlayIdx(idx){
   browserAudio.addEventListener("loadedmetadata", ()=>_updateMediaSession(t,idx), {once:true});
   _updateMediaSession(t, idx);  // also call immediately as a best-effort
 }
+
+// ── Fair shuffle + what was heard (2026-12-08) ────────────────────
+// Playlists, genres and decades with 🔀 on play in BATCHES chosen by the
+// gateway (dlna_shuffle: longest unplayed first, then fewest plays, ≤3
+// favourites, no artist twice in a row). Once 18 of a batch have played
+// the next batch is appended. The Naim's queue does the same on the
+// gateway, so this half only runs for browser output.
+let browserShuffleSrc=null;
+let _shuffleRefilling=false;
+const SHUFFLE_BATCH=20, SHUFFLE_REFILL_AT=18;
+
+async function _fetchShuffleBatch(source, exclude, afterArtist){
+  const r=await api("/api/shuffle_batch",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({source, exclude:exclude||[], after_artist:afterArtist||""})});
+  if(!r||!r.ok) return null;
+  const d=await r.json().catch(()=>null);
+  return d&&d.ok&&Array.isArray(d.tracks)?d.tracks:null;
+}
+
+// Start a source in fair-shuffle mode. Returns false (the caller then plays
+// the plain list) if the gateway could not build a batch.
+async function playShuffled(source, title){
+  const batch=await _fetchShuffleBatch(source, [], "");
+  if(!batch||!batch.length) return false;
+  await playTracklist(batch, title, "", {shuffle: source});
+  return true;
+}
+
+function _shuffleMaybeRefill(idx){
+  const src=browserShuffleSrc;
+  if(!src||_shuffleRefilling) return;
+  if(idx < browserQueue.length-(SHUFFLE_BATCH-SHUFFLE_REFILL_AT)) return;
+  const queued=browserQueue.slice(idx);
+  const last=browserQueue[browserQueue.length-1];
+  _shuffleRefilling=true;
+  _fetchShuffleBatch(src, queued.map(t=>t.url), last?.artist||"").then(batch=>{
+    // A new queue may have started while we asked — never append to it.
+    if(batch&&batch.length&&browserShuffleSrc===src) browserQueue.push(...batch);
+  }).finally(()=>{_shuffleRefilling=false;});
+}
+
+// More than 20 s heard is a PLAY; ⏭ before that is a SKIP (not a play, but
+// the track goes to the back of the line). Heard time is summed from
+// timeupdate steps, so a seek or a stall does not count as listening.
+// Reported at the 20 s mark, not at the end: iOS may kill the page first.
+const PLAY_MIN_SEC=20;
+let _playRep=null;   // {url, heard, lastT, done}
+function _playRepStart(t){
+  _playRep=(browserQueueIsBook||t.is_stream||!t.url)?null
+    :{url:t.url, heard:0, lastT:0, done:false};
+}
+function _playRepSend(outcome){
+  if(!_playRep||_playRep.done) return;
+  _playRep.done=true;
+  api("/api/played",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({url:_playRep.url, outcome})});
+}
+function _playRepSkip(){ if(_playRep&&_playRep.heard<=PLAY_MIN_SEC) _playRepSend("skip"); }
+browserAudio.addEventListener("timeupdate",()=>{
+  const p=_playRep;
+  if(!p||p.done||activeDevice!=="browser") return;
+  const now=browserAudio.currentTime, d=now-p.lastT;
+  p.lastT=now;
+  if(d>0&&d<2.5) p.heard+=d;
+  if(p.heard>PLAY_MIN_SEC) _playRepSend("play");
+});
 
 function _updateMiniPlayer(t){
   $("mini-title").textContent=t?.title||"Nothing playing";
@@ -1473,6 +1542,8 @@ async function _showDecadeAlbumsInner(decadeItem){
   $("browse-section-hdr").style.display = "";
   $("browse-section-title").textContent = `${decadeItem.decade}s · ${decadeItem.album_count} album${decadeItem.album_count!==1?"s":""}`;
   $("browse-play-all").onclick = async ()=>{
+    if(shuffleEnabled && await playShuffled(
+        {kind:"decade", udn:curServer.udn, decade:decadeItem.decade}, `${decadeItem.decade}s`)) return;
     const r=await api(`/api/decade_tracks?udn=${enc(curServer.udn)}&decade=${decadeItem.decade}`);
     if(!r)return; const data=await r.json();
     if(data.tracks && data.tracks.length) await playTracklist(data.tracks, `${decadeItem.decade}s`, "");
@@ -1504,6 +1575,8 @@ async function _showGenreAlbumsInner(genreItem){
   $("browse-section-hdr").style.display = "";
   $("browse-section-title").textContent = `${genreItem.album_count} album${genreItem.album_count!==1?"s":""}`;
   $("browse-play-all").onclick = async ()=>{
+    if(shuffleEnabled && await playShuffled(
+        {kind:"genre", udn:curServer.udn, genre:genreItem.genre}, genreItem.genre)) return;
     const r=await api(`/api/genre_tracks?udn=${enc(curServer.udn)}&genre=${enc(genreItem.genre)}`);
     if(!r)return; const tracks=await r.json();
     if(tracks.length) await playTracklist(tracks, genreItem.genre, "");
@@ -2071,7 +2144,8 @@ async function sendRenderQueue(udn, tracks, opts={}){
   const post=(force)=>api("/api/render_queue",{method:"POST",
     headers:{"Content-Type":"application/json"},
     body:JSON.stringify({udn, tracks, force,
-      book: !!opts.book, start_at_sec: opts.startAt||0})});
+      book: !!opts.book, start_at_sec: opts.startAt||0,
+      ...(opts.shuffle?{shuffle: opts.shuffle}:{})})});
   let r=await post(false);
   if(!r){toast("Failed to reach renderer");return false;}
   if(r.status===409){
@@ -2099,8 +2173,9 @@ async function sendRenderQueue(udn, tracks, opts={}){
 // content), and the browser path saves resume positions while it plays.
 async function playTracklist(tracks, title, artist, opts={}){
   _exitRadioMode();   // a normal queue replaces any radio session
-  // Apply shuffle before anything else so art/title reflect actual first track
-  if(shuffleEnabled && !opts.book) tracks=shuffle(tracks);
+  // Apply shuffle before anything else so art/title reflect actual first track.
+  // A fair-shuffle batch (opts.shuffle) arrives already ordered by the gateway.
+  if(shuffleEnabled && !opts.book && !opts.shuffle) tracks=shuffle(tracks);
   const out=$("output-sel").value;
   const first=tracks[0];
 
@@ -2120,18 +2195,21 @@ async function playTracklist(tracks, title, artist, opts={}){
   if(out==="browser"){
     browserQueue=tracks;browserIdx=0;
     browserQueueIsBook=!!opts.book;
+    browserShuffleSrc=opts.shuffle||null;
     _abApplyRate();
     _browserPlayIdx(0);
-    toast(`▶ Playing ${tracks.length} tracks in browser`);
+    toast(opts.shuffle?`🔀 Shuffle — ${tracks.length} least-played tracks`
+                      :`▶ Playing ${tracks.length} tracks in browser`);
   } else {
-    // UPnP renderer
-    browserQueueIsBook=false;
+    // UPnP renderer — its queue adds the next batch itself (gateway side)
+    browserQueueIsBook=false;browserShuffleSrc=null;
     _abApplyRate();
     const rendUdn=out.replace("upnp:","");
     if(!await sendRenderQueue(rendUdn, tracks,
-        {book: !!opts.book, startAt: opts.startAt||0})) return;
+        {book: !!opts.book, startAt: opts.startAt||0, shuffle: opts.shuffle})) return;
     const rname=renderers[rendUdn]?.name||rendUdn;
-    toast(`▶ Playing ${tracks.length} tracks on ${rname}`);
+    toast(opts.shuffle?`🔀 Shuffle on ${rname} — ${tracks.length} least-played tracks`
+                      :`▶ Playing ${tracks.length} tracks on ${rname}`);
   }
 }
 
@@ -2807,6 +2885,7 @@ async function playPlaylist(plId){
   const pl=await r.json();
   let tracks=pl.tracks||[];
   if(!tracks.length){toast("Playlist is empty");return;}
+  if(shuffleEnabled && await playShuffled({kind:"playlist", id:plId}, pl.name)) return;
   await playTracklist(tracks, pl.name, "");
 }
 
@@ -3077,11 +3156,11 @@ async function control(cmd){
         // removeAttribute, never src="": an empty src resolves to the page's
         // own URL, and every engine answers it with MediaError 4 (2026-11-08).
         _pauseBrowserAudio();browserAudio.removeAttribute("src");browserAudio.load();
-        browserQueue=[];browserIdx=0;browserQueueIsBook=false;_abApplyRate();
+        browserQueue=[];browserIdx=0;browserQueueIsBook=false;browserShuffleSrc=null;_playRep=null;_abApplyRate();
         $("btn-pp").textContent="▶ Play";$("mini-pp").textContent="▶";
         break;
       case "next":
-        if(browserIdx<browserQueue.length-1){browserIdx++;_browserPlayIdx(browserIdx);}
+        if(browserIdx<browserQueue.length-1){_playRepSkip();browserIdx++;_browserPlayIdx(browserIdx);}
         break;
       case "prev":
         if(browserIdx>0){browserIdx--;_browserPlayIdx(browserIdx);}

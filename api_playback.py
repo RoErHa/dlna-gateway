@@ -72,6 +72,7 @@ from api_playback_meta import (  # noqa: F401
     track_meta,
 )
 import api_playback_state as _st
+import dlna_shuffle
 from dlna_player_policy import clean_tracks
 from api_playback_state import (  # noqa: F401
     DB,
@@ -205,6 +206,9 @@ def render_queue(h, body):
             start_at = max(0.0, float(data.get("start_at_sec") or 0))
         except (TypeError, ValueError):
             start_at = 0.0
+        # Fair shuffle (playlist / genre / decade): the queue adds its own
+        # next batch, see dlna_player_shuffle. An unknown shape → off.
+        shuffle = dlna_shuffle.parse_source(data.get("shuffle"))
         rnd    = _st.RENDERERS.get(udn) if isinstance(udn, str) else None
         if not rnd:
             h._json(404, {"error": f"Renderer {udn!r} not found"})
@@ -239,6 +243,7 @@ def render_queue(h, body):
 
         log.info(f"POST /api/render_queue  {len(tracks)} tracks → {rnd.name}"
                  f"{'  book' if is_book else ''}"
+                 f"{'  shuffle ' + shuffle['kind'] if shuffle else ''}"
                  f"{f'  resume@{start_at:.0f}s' if start_at > 1 else ''}"
                  f"{'  (force=True, taking over)' if force else ''}")
         queue = _st.QUEUES.get(udn)
@@ -247,7 +252,8 @@ def render_queue(h, body):
                         tracks=tracks, name=rnd.name):
             try:
                 q.start(av_url, tracks, name, rc_url=rc_url,
-                        start_at_sec=start_at, is_book=is_book)
+                        start_at_sec=start_at, is_book=is_book,
+                        shuffle=None if is_book else shuffle)
             except Exception:
                 log.exception(
                     f"RendererQueue.start crashed for {name} — "

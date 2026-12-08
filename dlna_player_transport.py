@@ -183,6 +183,7 @@ class TransportMixin:
         if ok:
             with self._lock:
                 self._consecutive_fails = 0
+            self._maybe_refill()     # ShuffleMixin: before SetNext needs it
             self._queue_next_uri()
             self._publish_state()               # SSE: now-playing changed (R2)
             return True

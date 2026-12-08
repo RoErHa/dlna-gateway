@@ -47,15 +47,30 @@ SCHEMA_USER = """
                     updated_at TEXT DEFAULT (datetime('now')),
                     PRIMARY KEY (artist, album)
                 );
-                -- Radio play counts. Independent of `tracks` (keyed by
-                -- URL, no FK) so rebuild-index doesn't affect it — play
-                -- history persists forever, like album_art. Radio
-                -- ordering biases toward lowest count so the full
-                -- library cycles through over time.
+                -- What was HEARD (since 2026-12-08: > 20 s is a play,
+                -- a quick ⏭ only stamps last_played). Independent of
+                -- `tracks` (keyed by URL, no FK) so rebuild-index doesn't
+                -- affect it. Radio and fair shuffle order by it.
                 CREATE TABLE IF NOT EXISTS play_counts (
                     url         TEXT PRIMARY KEY,
                     count       INTEGER NOT NULL DEFAULT 0,
                     last_played INTEGER
+                );
+                -- Fair shuffle's rounds (2026-12-08, dlna_shuffle): which
+                -- tracks each source has dealt this round and the one
+                -- before. source = 'playlist:<id>' | 'genre:<udn>:<genre>'
+                -- | 'decade:<udn>:<decade>'; pool = 'fav' | 'all' (the
+                -- favourites deal in a round of their own). Only rounds
+                -- R and R-1 are kept. Losing it costs nothing but the
+                -- current round's progress; it lives here so a rebuild
+                -- does not quietly reset that either.
+                CREATE TABLE IF NOT EXISTS shuffle_dealt (
+                    source   TEXT NOT NULL,
+                    pool     TEXT NOT NULL,
+                    url      TEXT NOT NULL,
+                    round    INTEGER NOT NULL,
+                    dealt_at INTEGER NOT NULL,
+                    PRIMARY KEY (source, pool, url, round)
                 );
                 -- On-demand lyrics cache. Same survival contract as the
                 -- other auxiliary tables: keyed by URL, no FK, untouched

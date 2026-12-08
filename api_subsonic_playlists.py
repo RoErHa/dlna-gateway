@@ -253,12 +253,5 @@ def _scrobble(h, params):
     if not url:
         _ok(h, {})  # silent ignore — don't fail the client
         return
-    with _proto.DB._pool.write() as c:
-        c.execute(
-            "INSERT INTO play_counts (url, count, last_played) "
-            "VALUES (?, 1, strftime('%s','now')) "
-            "ON CONFLICT(url) DO UPDATE SET "
-            "  count = count + 1, "
-            "  last_played = strftime('%s','now')",
-            (url,))
+    _proto.DB.record_play(url, "play")   # the ONE play rule's store
     _ok(h, {})

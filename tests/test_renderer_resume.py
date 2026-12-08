@@ -268,8 +268,9 @@ class TestRenderQueuePayload(unittest.TestCase):
 
         class FakeQueue:
             def start(self, av_url, tracks, name, rc_url="",
-                      start_at_sec=0.0, is_book=False):
-                captured.update(start_at_sec=start_at_sec, is_book=is_book)
+                      start_at_sec=0.0, is_book=False, shuffle=None):
+                captured.update(start_at_sec=start_at_sec, is_book=is_book,
+                                shuffle=shuffle)
                 captured["evt"].set()
 
         fq = FakeQueue()
@@ -284,6 +285,7 @@ class TestRenderQueuePayload(unittest.TestCase):
         self.assertTrue(captured["evt"].wait(2.0))
         self.assertEqual(captured["start_at_sec"], 321.5)
         self.assertTrue(captured["is_book"])
+        self.assertIsNone(captured["shuffle"])      # a book never shuffles
 
 
 if __name__ == "__main__":

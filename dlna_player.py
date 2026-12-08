@@ -13,6 +13,7 @@ in it, the renderer's transport state, and the daemon thread that watches it.
     dlna_player_volume.py     VolumeMixin    — RenderingControl SetVolume
     dlna_player_transport.py  TransportMixin — AVTransport SetURI/Play/Seek
     dlna_player_monitor.py    MonitorMixin   — the 2s state-poll loop
+    dlna_player_shuffle.py    ShuffleMixin   — plays heard + the next batch
     dlna_player_registry.py   QueueRegistry + the QUEUES singleton
 
 MIXINS, not collaborators, deliberately: a queue is one session and its
@@ -45,6 +46,7 @@ from dlna_player_policy import (  # noqa: F401
     _monitor_decision,
 )
 from dlna_player_seek import SeekMixin
+from dlna_player_shuffle import ShuffleMixin
 from dlna_player_transport import TransportMixin
 from dlna_player_volume import VolumeMixin
 
@@ -53,7 +55,8 @@ log = logging.getLogger("dlna.player")
 
 # ── RendererQueue — sequential playback for UPnP renderers ────────
 
-class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin):
+class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin,
+                    ShuffleMixin):
     """
     Manages sequential track playback on a UPnP AVTransport renderer.
 
@@ -81,10 +84,8 @@ class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin):
         self._thread: threading.Thread | None = None
         self._started_at: float = 0.0
         self._consecutive_fails: int = 0
-        # Renderer baseline — the renderer's natural volume when the
-        # queue first started. Read once via GetVolume on first play,
-        # so we adopt whatever the user has on the Naim's own remote
-        # rather than overriding it. None means "not yet read".
+        # STARTUP_VOLUME once set this queue (never read from the renderer:
+        # a STOPPED Naim reports 0). None = not set yet. See VolumeMixin.
         self._renderer_baseline: int | None = None
         # User trim — relative offset from baseline applied to every
         # track in this queue. The PWA volume slider sets this; default
@@ -94,6 +95,7 @@ class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin):
         # Audiobook queue (P3): the monitor persists playback positions
         # every ~15 s so a Naim session resumes anywhere else.
         self._is_book: bool = False
+        self._shuffle: dict | None = None  # fair-shuffle source — ShuffleMixin
         self._last_pos_save: float = 0.0
         # Pre-populate with a "stopped" default so concurrent callers
         # during the first fetch have something to return rather than
@@ -114,7 +116,7 @@ class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin):
 
     def start(self, av_url: str, tracks: list, renderer_name: str = "",
               rc_url: str = "", start_at_sec: float = 0.0,
-              is_book: bool = False):
+              is_book: bool = False, shuffle: dict | None = None):
         """
         Start playing a list of tracks on the renderer.
         Cancels any currently active queue, and explicitly stops the renderer
@@ -159,6 +161,7 @@ class RendererQueue(VolumeMixin, TransportMixin, MonitorMixin, SeekMixin):
             self._renderer_baseline  = None
             self._user_trim_db       = 0.0
             self._is_book            = bool(is_book)
+            self._shuffle            = shuffle or None
             self._stop_event.clear()
 
         self._invalidate_snap()

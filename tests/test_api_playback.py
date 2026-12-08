@@ -65,8 +65,9 @@ class FakeQueue:
 
     def snapshot(self):       return dict(self._snap)
     def start(self, av_url, tracks, name, rc_url="",
-              start_at_sec=0.0, is_book=False):
+              start_at_sec=0.0, is_book=False, shuffle=None):
         self.start_calls.append((av_url, list(tracks), name, rc_url))
+        self.shuffle = shuffle
     def pause(self):          self.pause_calls += 1
     def stop(self):           self.stop_calls  += 1
     def next_track(self):     self.next_calls  += 1
@@ -122,6 +123,22 @@ class TestRenderQueueHandler(unittest.TestCase):
         # so tests that assert on start_calls see the call
         time.sleep(0.05)
         return h, fakeq
+
+    def test_shuffle_source_reaches_the_queue(self):
+        """Fair shuffle: the queue gets the source so it can add its own
+        next batch — the PWA may be closed by then."""
+        src = {"kind": "playlist", "id": "pl-1"}
+        _, reg = self._post({"udn": "uuid:test", "tracks": [{"url": "http://x/1"}],
+                             "shuffle": src})
+        self.assertEqual(reg.get("uuid:test").shuffle, src)
+
+    def test_a_bad_or_book_shuffle_source_is_off(self):
+        for extra in ({"shuffle": {"kind": "album", "id": "x"}},
+                      {"shuffle": "playlist"},
+                      {"shuffle": {"kind": "playlist", "id": "p"}, "book": True}):
+            _, reg = self._post({"udn": "uuid:test",
+                                 "tracks": [{"url": "http://x/1"}], **extra})
+            self.assertIsNone(reg.get("uuid:test").shuffle, extra)
 
     def test_unknown_udn_returns_404(self):
         h, _ = self._post({"udn": "uuid:ghost", "tracks": [{"url": "x"}]},

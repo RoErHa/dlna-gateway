@@ -98,6 +98,9 @@ class StubGateway:
         # index status
         self.index_status: dict = {"status": "idle", "progress": 0, "total": 0,
                                    "tracks": 0, "db_tracks": 0}
+        # POST /api/shuffle_batch answers these in turn (each call pops one);
+        # none left → 404 not_found, which makes the PWA play the plain list.
+        self.shuffle_batches: list[list[dict]] = []
         # /api/render_queue can be told to reject with 409 once
         self.render_queue_busy: dict | None = None
         self.control_refusal: tuple | None = None    # (status, body)
@@ -667,6 +670,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
         if path == "/api/client_log":
+            self._send_json({"ok": True})
+            return
+        if path == "/api/shuffle_batch":
+            if not gw.shuffle_batches:
+                self._send_json({"ok": False, "code": "not_found"}, 404)
+                return
+            self._send_json({"ok": True, "tracks": gw.shuffle_batches.pop(0)})
+            return
+        if path == "/api/played":
             self._send_json({"ok": True})
             return
         if path == "/api/position":

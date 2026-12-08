@@ -2,8 +2,8 @@
 """
 tests/test_library.py — LibraryDB unit tests against a temp SQLite file.
 
-Focus: the radio play-count biasing — the whole reason the feature
-exists. An in-memory DB keeps the test fast and independent of the
+Focus: the radio picker's order (least heard first, picking itself
+counts nothing — 2026-12-08). An in-memory DB keeps the test fast and independent of the
 live library.db.
 """
 import os
@@ -47,62 +47,39 @@ class TestRadioPlayCountBias(unittest.TestCase):
                 "SELECT count FROM play_counts WHERE url=?", (url,)).fetchone()
             return row["count"] if row else 0
 
-    def test_first_call_returns_all_zero_counts(self):
-        """All tracks start with no play_counts entry → count=0 → eligible."""
+    def _hear(self, n):
+        self.db.record_play(f"http://t/{n}", "play")
+
+    def test_picking_is_not_hearing(self):
+        """Until 2026-12-08 every PICKED track got a play, heard or not, so
+        play_counts recorded radio picks. Now only real plays count."""
         tracks = self.db.radio_tracks(self.udn, limit=5)
         self.assertEqual(len(tracks), 5)
-        # Every returned URL is now at count=1
         for t in tracks:
-            self.assertEqual(self._play_count(t["url"]), 1)
+            self.assertEqual(self._play_count(t["url"]), 0)
 
-    def test_subsequent_call_prefers_unseen_tracks(self):
-        """The second call must NOT return the same 5 — it must pick
-        from the remaining count=0 tracks first. This is the core of
-        the 'radio freshness' feature."""
-        first = self.db.radio_tracks(self.udn, limit=5)
-        first_urls = {t["url"] for t in first}
-        second = self.db.radio_tracks(self.udn, limit=5)
-        second_urls = {t["url"] for t in second}
-        self.assertTrue(first_urls.isdisjoint(second_urls),
-                        f"second radio call returned already-picked tracks: "
-                        f"{first_urls & second_urls}")
+    def test_heard_tracks_come_last(self):
+        for n in range(5):
+            self._hear(n)
+        picked = {t["url"] for t in self.db.radio_tracks(self.udn, limit=5)}
+        self.assertEqual(picked, {f"http://t/{n}" for n in range(5, 10)})
 
-    def test_cycle_exhausts_library_before_repeating(self):
-        """With 10 tracks and limit=5 per call, two calls should cover
-        every track once before any repeats appear."""
-        seen = set()
-        for _ in range(2):
-            for t in self.db.radio_tracks(self.udn, limit=5):
-                seen.add(t["url"])
-        self.assertEqual(len(seen), 10, "library cycle did not exhaust all tracks")
-        # After the second pass, every track is at count=1 (each picked once)
-        with self.db._pool.read() as conn:
-            counts = [r["count"] for r in conn.execute(
-                "SELECT count FROM play_counts").fetchall()]
-        self.assertEqual(counts, [1] * 10)
-
-    def test_third_pass_increments_to_two(self):
-        """After all tracks are at count=1, the next radio call picks
-        from the count=1 tier (all tied) and bumps them to count=2."""
-        for _ in range(2):
-            self.db.radio_tracks(self.udn, limit=5)   # exhaust to count=1
-        self.db.radio_tracks(self.udn, limit=5)
-        with self.db._pool.read() as conn:
-            rows = conn.execute(
-                "SELECT count, COUNT(*) AS n FROM play_counts "
-                "GROUP BY count ORDER BY count").fetchall()
-        # Five still at 1, five bumped to 2
-        tier = {r["count"]: r["n"] for r in rows}
-        self.assertEqual(tier, {1: 5, 2: 5})
+    def test_longest_since_heard_comes_first(self):
+        for n in range(10):
+            self._hear(n)
+        with self.db._pool.write() as conn:      # 0..4 were heard long ago
+            conn.executemany("UPDATE play_counts SET last_played = "
+                             "last_played - 9999 WHERE url = ?",
+                             [(f"http://t/{n}",) for n in range(5)])
+        picked = {t["url"] for t in self.db.radio_tracks(self.udn, limit=5)}
+        self.assertEqual(picked, {f"http://t/{n}" for n in range(5)})
 
     def test_play_counts_persist_across_clear(self):
         """The whole point of a separate table: rebuild-index wipes
-        `tracks` but leaves `play_counts` intact. Without this, every
-        reindex resets radio back to 'same 100 every time'."""
-        self.db.radio_tracks(self.udn, limit=3)
-        # Simulate a rebuild-index — tracks table gets wiped
+        `tracks` but leaves `play_counts` intact."""
+        for n in range(3):
+            self._hear(n)
         self.db.clear(self.udn)
-        # play_counts entries survive
         with self.db._pool.read() as conn:
             n = conn.execute(
                 "SELECT COUNT(*) AS n FROM play_counts").fetchone()["n"]

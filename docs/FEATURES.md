@@ -1,35 +1,118 @@
-# Play counts, lyrics, album favourites and the UPnP Media Server
+# Play counts, fair shuffle, lyrics, album favourites and the UPnP Media Server
 
 > Moved verbatim out of `CLAUDE.md` on 2026-10-23 to keep that file under its
 > size budget. `CLAUDE.md` keeps the load-bearing rules and points here; the
 > text below is the full reasoning, measurements and history. Section
 > references elsewhere ("see CLAUDE.md → X") resolve via CLAUDE.md's pointer.
 
-## Radio play-count biasing
+## Play counts — what was actually heard (2026-12-08)
 
-`GET /api/radio?udn=X&limit=N` (handler: `api_browse.radio` → `LibraryDB.radio_tracks`) picks N tracks biased toward **lowest play count** with random tiebreak, then atomically bumps the count on all selected URLs. The same 100 never keep surfacing: over time the whole library cycles through.
+`play_counts(url, count, last_played)` records **listening**, from every
+surface that plays music:
+
+| Surface | Where it is recorded | When |
+|---|---|---|
+| Naim / any UPnP renderer | `RendererQueue._log_track_end` → `ShuffleMixin._note_play` | at the END of each track (the seconds the END log line shows) |
+| PWA browser player | `POST /api/played {url, outcome}` | at the 20 s mark (not at the end — iOS may kill the page first); a skip on ⏭ |
+| Amperfy / CarPlay | Subsonic `scrobble` (submission ≠ false) | when the client reports a finished play |
+
+The ONE rule (`dlna_shuffle.play_outcome`): **more than 20 s heard is a
+play** — `count + 1`, `last_played = now`. **⏭ before 20 s is a skip** —
+`last_played = now` only, so a song skipped on purpose goes to the back of
+the line instead of returning in the next batch. A renderer that vanished
+(`watchdog`, `renderer_lost`, `send_failed`) records nothing. Audiobook
+chapters and radio streams are never counted. In the browser, "heard" is
+summed from `timeupdate` steps, so a seek or a stall is not listening.
+
+**Before this date the counts meant something else**: 📻 Radio added 1 to
+every track it PICKED (100 per press, heard or not), and nothing played in
+the PWA or on the Naim counted at all. The owner reset the table when this
+shipped. Radio picking is now read-only.
+
+The table is decoupled from `tracks`: not touched by `clear(udn)`, keyed by
+URL (a renamed file starts again as unheard — a soft preference, not a
+correctness invariant).
+
+## 📻 Radio — least heard first
+
+`GET /api/radio?udn=X&limit=N` (`api_browse.radio` →
+`LibraryDB.radio_tracks`) picks N tracks: never played first, then the
+longest since last played, then the fewest plays, chance breaking ties —
+the same order fair shuffle uses inside a round. Picking changes nothing;
+what you then hear moves those tracks to the back.
+
+Tests: `tests/test_library.py::TestRadioPlayCountBias`.
+
+## Fair shuffle — playlists, genres and decades (2026-12-08)
+
+With 🔀 on, ▶ on a playlist, a genre or a decade no longer shuffles the
+whole list in the browser. The gateway hands out **batches of 20**
+(`POST /api/shuffle_batch`), and the next batch is added once 18 have
+played — by the PWA for browser output, and by the renderer queue itself
+for the Naim (the PWA may be closed by then), so both follow one rule.
+Albums are never shuffled this way: their order is the content. With 🔀
+off, everything plays in list order as before.
+
+**Rounds.** Each source deals its tracks in rounds: every track once
+before any track twice. Inside a round the order is the owner's rule —
+never played first, then longest since last played, then fewest plays, then
+chance. Plays anywhere else (an album, the car) count towards "last
+played", so a song heard yesterday waits until late in the round.
+
+- A track dealt but never heard (you stopped after five) goes back into
+  the round. "Heard" = played or skipped *after* it was dealt.
+- A batch never reaches across into the next round, so the end of a round
+  can make a short batch — the queue asks for the next one two tracks later.
+- A round that turned over while its last tracks were still queued, and
+  then playback stopped, *owes* those tracks: they play once for each round.
+- **Favourites** (a ⭐ track, or a track of a favourite album) **from that
+  same list** get up to 3 of the 20 places and deal in a round of their
+  own — so they come round about 1.5× as often, evenly among themselves.
+  Either pool running short is topped up from the other; the ⭐ Favourites
+  playlist itself plays 20 at a time.
+- The batch is shuffled, then reordered so no artist plays twice in a row
+  where the batch allows it — also across the seam with the previous batch.
+- The 2 tracks still queued at a refill are left out of the next batch.
+
+**Why rounds, not just "longest unplayed first".** That order alone was
+built first and failed the fairness test: a batch plays in shuffled order,
+so a track's last-played time says where it fell in its batch, not how
+often it has played. Nothing pulled the counts back together — a 47-track
+playlist drifted to a 6-play gap in 240 plays, a 7-track one to 21.
+Comparing by calendar day drifted the same way. With rounds, measured over
+12 seeds × 3,000 plays: continuous listening keeps every track of a list
+within **1 play** of every other; stopping every ~30 tracks, within 2; even
+stopping every ~7, within 4 at 25 tracks and 2 from 100 up — bounded, not
+growing with time. Lists under ~10 tracks with constant stopping drift a
+little (a round is then hardly longer than the two queued tracks).
+
+**State.** `shuffle_dealt(source, pool, url, round, dealt_at)` — rounds R
+and R-1 per source (`playlist:<id>`, `genre:<udn>:<genre>`,
+`decade:<udn>:<decade>`) and pool (`fav` / `all`). Read, picked and written
+in one `BEGIN IMMEDIATE` transaction, with `dealt_at` from SQLite's clock —
+the same clock `last_played` is stamped with. Survives `clear(udn)`. To
+start a list's rounds afresh: `DELETE FROM shuffle_dealt WHERE source = 'playlist:<id>'`.
+
+**Endpoints** (refusals carry a fixed `code`, never a 500):
 
 ```
-SELECT ... FROM tracks t
-  LEFT JOIN play_counts p ON p.url = t.url
- WHERE t.udn = ?
- ORDER BY COALESCE(p.count, 0) ASC, RANDOM()
- LIMIT ?
+POST /api/shuffle_batch {source, exclude?: [url], after_artist?: str}
+     → {ok: true, tracks: [...]}        400 bad_request|bad_source, 404 not_found
+POST /api/played {url, outcome: "play"|"skip"}
+     → {ok: true}                        400 bad_request
+POST /api/render_queue {..., shuffle?: source}   the renderer refills itself
 ```
 
-The `play_counts` table is intentionally decoupled from `tracks`:
+`source` = `{kind: "playlist", id}` | `{kind: "genre", udn, genre}` |
+`{kind: "decade", udn, decade}`. A client that plays through `/stream`
+rather than a renderer queue (rAudio, say) counts plays only if it posts
+`/api/played` itself.
 
-- **Not touched by `clear(udn)`** — rebuild-index doesn't reset play history, same invariant as `album_art`.
-- **Keyed by URL** — if the upstream media server ever re-hashes URLs, orphaned rows are harmless and those tracks restart at count=0. Soft preference, not a correctness invariant.
-- **Radio-only tracking** — listening via browse / playlists / favourites does NOT increment; only `/api/radio` does. Keeps the feature self-contained and matches the "radio freshness" use case.
+Log lines: `shuffle 🔀 batch N from <kind>`, `shuffle 🔀 new <pool> round R
+for <source>`, `RendererQueue 🔀 BATCH +N from <kind> → M queued`.
 
-To force a full reset (hear early picks again):
-
-```sql
-DELETE FROM play_counts;
-```
-
-Tests: `tests/test_library.py::TestRadioPlayCountBias` covers the invariants — disjoint-from-prior-call, full-library cycling, persistence across `clear()`.
+Tests: `tests/test_shuffle.py` (the rules, the rounds, the fairness
+property, the store, the queue, the routes), `tests/frontend/test_fair_shuffle.py`.
 
 ## On-demand lyrics (lrclib)
 

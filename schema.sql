@@ -78,6 +78,14 @@ CREATE TABLE play_counts (
                     count       INTEGER NOT NULL DEFAULT 0,
                     last_played INTEGER
                 );
+CREATE TABLE shuffle_dealt (
+                    source   TEXT NOT NULL,
+                    pool     TEXT NOT NULL,
+                    url      TEXT NOT NULL,
+                    round    INTEGER NOT NULL,
+                    dealt_at INTEGER NOT NULL,
+                    PRIMARY KEY (source, pool, url, round)
+                );
 CREATE TABLE lyrics (
                     url        TEXT PRIMARY KEY,
                     plain      TEXT,

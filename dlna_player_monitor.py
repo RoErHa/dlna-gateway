@@ -70,6 +70,7 @@ class MonitorMixin:
                  f"reason={reason}")
         with self._lock:
             self._started_at = 0.0
+        self._note_play(t, elapsed, reason)      # ShuffleMixin
 
     def _monitor(self):
         """
