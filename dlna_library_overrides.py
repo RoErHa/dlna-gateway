@@ -58,7 +58,21 @@ class OverridesMixin:
                           artist: str = None, album: str = None,
                           title: str = None, genre: str = None,
                           year=_YEAR_UNSET) -> bool:
+        """True if any row was written. See `edit_track_meta`."""
+        return self.edit_track_meta(url, artist, album, title, genre,
+                                    year)["written"]
+
+    def edit_track_meta(self, url: str,
+                        artist: str = None, album: str = None,
+                        title: str = None, genre: str = None,
+                        year=_YEAR_UNSET) -> dict:
         """
+        {found, written, changed}: is the url a track, was a row written,
+        did a value really CHANGE. A change bumps the library generation
+        of every library holding the url, in the same write, so clients
+        hear about it through the `library` event (rAudio
+        gateway-note-edits A). Saving the form unchanged bumps nothing.
+
         Update artist/album/title/genre/year for a track in the DB.
         For string fields, only provided (non-None) values are changed.
         For year: pass `_YEAR_UNSET` (the default) to leave untouched,
@@ -67,7 +81,7 @@ class OverridesMixin:
         they survive re-index. Artist/album/title/genre are also
         pushed onto the live tracks row; year is NOT — tracks.year
         stays the file-tag year, the user's year sets the override.
-        Returns True if any row was updated.
+        Returns the dict described at the top.
         """
         str_fields = {k: v for k, v in
                       [("artist", artist), ("album", album),
@@ -75,8 +89,20 @@ class OverridesMixin:
                       if v is not None}
         year_touched = year is not self._YEAR_UNSET
         if not str_fields and not year_touched:
-            return False
+            return {"found": self.track_by_url(url) is not None,
+                    "written": False, "changed": False}
         with self._pool.write() as conn:
+            before = conn.execute(
+                "SELECT udn, artist, album, title, genre FROM tracks "
+                "WHERE url=?", (url,)).fetchall()
+            old_year = conn.execute(
+                "SELECT year FROM metadata_overrides WHERE url=?",
+                (url,)).fetchone()
+            changed = bool(before) and (
+                any((row[k] or "") != v for row in before
+                    for k, v in str_fields.items())
+                or (year_touched
+                    and (old_year[0] if old_year else None) != year))
             # 1. Live tracks row: only string fields go here (year on
             # tracks is the file-tag year, untouched by user edits).
             if str_fields:
@@ -122,8 +148,12 @@ class OverridesMixin:
                      _blank_to_null(base["title"]),
                      _blank_to_null(base["genre"]), yr))
 
-            changed = conn.execute("SELECT changes()").fetchone()[0]
-        return changed > 0
+            written = conn.execute("SELECT changes()").fetchone()[0] > 0
+            if changed:
+                for udn in {row["udn"] for row in before}:
+                    self.bump_generation(conn, udn)
+        return {"found": bool(before), "written": written,
+                "changed": changed}
     def metadata_override_set(self, url: str, source: str,
                               artist: str | None = None,
                               album: str | None = None,

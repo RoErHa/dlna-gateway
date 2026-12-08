@@ -55,6 +55,11 @@ import sys
 from pathlib import Path
 from collections.abc import Iterable
 
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
+
 _REPO = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO / "library.db"
 
@@ -229,6 +234,8 @@ def main(argv: Iterable[str] = None) -> int:
     try:
         with conn:                       # transactional
             n = apply_corrections(conn, candidates)
+            if n:
+                _bump_generation(conn, [c["url"] for c in candidates])
         print(f"\nApplied {n:,} row update(s) to metadata_overrides.")
     finally:
         conn.close()

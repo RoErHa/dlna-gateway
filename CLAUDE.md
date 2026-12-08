@@ -47,6 +47,9 @@ doc.
   for: reporting its own plays (`POST /api/played`, 2.5.0),
   `docs/gateway-contract-plays.md`. RA-96 (V3.1, lists that notice a
   changed library) is built: `docs/gateway-contract-library-events.md`.
+  Its edits note is built too (an edit bumps the generation, album counts
+  that agree, RA-98 editing in V3.2): `docs/gateway-contract-edits.md` —
+  root-level files became albums.
   Candidates, NOT
   agreed: "Go to album / artist" from Now Playing (`/api/track_meta` would
   return `album_key` + `udn`), and smart playlists (needs a design).
@@ -120,7 +123,7 @@ of over-target modules is itself capped, so splitting one big file into
 three still-big files cannot pass. A flat 400-line rule was rejected
 because it would fail on day one for 15 modules and be switched off
 within a week. The debt was **paid off on 2026-08-20 (84/84 modules
-within target)** and has stayed paid as the tree grew — **129/129 today** and `over_target` is empty — so the ratchet now behaves
+within target)** and has stayed paid as the tree grew — **130/130 today** and `over_target` is empty — so the ratchet now behaves
 as a flat 400-line limit in practice, without ever having needed a
 flag-day. Every module above the line was split in the refactor series
 that ends at `dlna_providers/localfs.py`; the seams chosen are recorded
@@ -389,7 +392,8 @@ Appium.
 | `dlna_library_plays.py` | `PlaysMixin` — `record_play`, `favourite_urls`, and `shuffle_batch`, which reads the rounds, picks and stamps the deals in ONE `BEGIN IMMEDIATE` transaction. |
 | `dlna_asgi_shuffle.py` | `POST /api/shuffle_batch` + `POST /api/played` (the browser player's plays). Refusals carry a fixed `code`. |
 | `dlna_player_shuffle.py` | `ShuffleMixin` — the renderer queue records each ended track's play/skip (`_note_play`, from `_log_track_end`) and appends the next batch at 2 tracks left (`_maybe_refill`, before SetNext). |
-| `dlna_library_generation.py` | `GenerationMixin` — one number per library (`library_generation`), +1 per scan that CHANGED tracks, bumped inside the scan's own last write; `library_state(udn)` feeds `/api/index/status`. See "A library tells clients it changed". |
+| `dlna_library_generation.py` | `GenerationMixin` — one number per library (`library_generation`), +1 per scan that CHANGED tracks, bumped inside the scan's own last write; `library_state(udn)` feeds `/api/index/status`. Also +1 per tag edit that changed a value, and `bump_for_urls` for tools (once per run per library). See "A library tells clients it changed". |
+| `dlna_loose_album.py` | The album of a file with NO folder (a root-level file): its tags, keyed `~loose:<len(artist)>:<artist>/<album or title>`, computed on read. Pure: `album_id_sql` / `loose_match_sql` (SQL) and their twin `loose_key` (Python). See "A file with no folder: the tags decide". |
 | `dlna_generation_check.py` | `CHANGES.check()` turns a generation going up into ONE `library` SSE event: right after each in-process scan, and every `LIBRARY_CHECK_SEC` (30 s) for scans from another process. Deliberately NOT named `dlna_library_*` — that prefix is the LibraryDB family, which may not hold a lock. |
 | `dlna_localfs_autoscan.py` | New files appear by themselves: `AutoScan` switches on the FSEvents watcher per LocalFs root and runs one incremental rescan when files are quiet for `LOCALFS_AUTOSCAN_DELAY_SEC` (60 s). `run_scan` is the ONE way the process scans a root (boot, watcher, rebuild): a per-root lock, then the check. |
 | `dlna_asgi_books.py` | `GET /api/book_languages` + `GET /api/book_language_albums` — the 🌐 view. Its own module because `dlna_asgi_browse.py` sits at its budget. |
@@ -684,7 +688,10 @@ the obvious way and broke something else.
   bumps NOTHING; don't go back to the rescan's `new`/`changed` stats, which
   count every file on a force. Bumped in `_rescan_finalize`, with the cache
   rows. Exposed on `/api/index/status?udn=` (`generation`, `changed_at`),
-  every `/api/servers` row, and as one `library` SSE event. New audio under a
+  every `/api/servers` row, and as one `library` SSE event. A tag edit that
+  changes a value bumps it too (`edit_track_meta`, same write), and so do the
+  six metadata tools, once per run (`bump_for_urls` via
+  `tools/generation_bump.py`; `docs/gateway-contract-edits.md`). New audio under a
   music/audiobook root is scanned by itself 60 s after it settles
   (`dlna_localfs_autoscan`). The PWA drops its cached browse responses and
   shows "Library updated · Refresh" over the root list — never reloads it by
@@ -729,6 +736,18 @@ the obvious way and broke something else.
   drawer stays split); needs the WIDE `idx_tracks_udn_album_key`
   `(udn, album_key, artist, album)`, without which the Albums views ran 10×
   slower. `tests/test_album_grouping.py::TestStrayJoinsItsArtistsAlbum`.
+- **A file with no folder: the tags decide** (2026-12-08,
+  `dlna_loose_album.py`). A root-level file's album is its `(artist, album)`
+  (blank album → its title), keyed `~loose:<len>:<artist>/<album>`,
+  COMPUTED on read (`album_id_sql`), never stored — an edit moves it. Every
+  folder-album list SELECTs `album_id_sql(t) AS album_key`; membership keeps
+  `album_key IN (…)` for folders plus a separate `OR album_key = ''` half
+  (an inner `IN` that admits `''` matches every root file). Track rows keep
+  `album_key = ''` (a root book resumes by URL); `position_get(<loose>)` and
+  `/api/positions` `folder` bridge the two. An artist row's `album_count`
+  counts what `artist_albums` lists (`artist_album_count`). Before it, 5
+  music files and 11 audiobooks were in no list on any surface.
+  `tests/test_loose_albums.py` (40).
 - **Missing artist tags — infer, or hand it over** (2026-08-25).
   `dlna_artist_infer.infer_artist` is the ONE decision shared by
   `tools/artist_from_folder.py` and the `- Unknown Artists -` sweep.

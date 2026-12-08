@@ -37,6 +37,7 @@ import os
 import api_playback_state as _st
 from api_playback_state import _parse_json_or_400
 from dlna_book_key import folder_of
+from dlna_loose_album import loose_key
 from dlna_config import close_quietly  # noqa: F401
 
 log = logging.getLogger("dlna.api.playback")
@@ -183,8 +184,13 @@ def positions_list_payload(params) -> tuple:
         p["author"]        = t.get("artist", "")
         p["art"]           = t.get("art", "")
         p["chapter_title"] = t.get("title", "")
-        # The folder to OPEN — album_key may name one book of several.
-        p["folder"]        = t.get("album_key") or folder_of(p["album_key"])
+        # The folder to OPEN — album_key may name one book of several. A
+        # root-level book has no folder: open its loose album instead.
+        if t and not t.get("album_key"):
+            p["folder"] = loose_key(t.get("artist"), t.get("album"),
+                                    t.get("title"))
+        else:
+            p["folder"] = t.get("album_key") or folder_of(p["album_key"])
         out.append(p)
     return 200, {"positions": out}
 
@@ -221,54 +227,73 @@ def chapters_payload(params) -> tuple:
 _SENTINEL = object()   # distinguishes "field omitted" from "field=None"
 
 
+def _refuse(h, status: int, code: str, error: str):
+    """Every edit_track refusal carries `ok: false` and a fixed `code`
+    (docs/gateway-contract-edits.md), like the playlist endpoints."""
+    h._json(status, {"ok": False, "code": code, "error": error})
+
+
+def _edited_row(url: str) -> dict:
+    """The track as it is after the edit, with the album id a client
+    opens it by — a root-level file's loose album key, which an edit to
+    its artist or album has just changed."""
+    t = _st.DB.track_by_url(url) or {}
+    key = t.get("album_key") or ""
+    if not key and t.get("udn", "").startswith("uuid:localfs-"):
+        key = loose_key(t.get("artist"), t.get("album"), t.get("title"))
+    return {"url": url, "title": t.get("title", ""),
+            "artist": t.get("artist", ""), "album": t.get("album", ""),
+            "genre": t.get("genre", ""), "album_key": key}
+
+
 def edit_track(h, body):
     try:
         data = _parse_json_or_400(h, body)
         if data is None:
             return
-        url    = data.get("url", "")
-        artist = data.get("artist")
-        album  = data.get("album")
-        title  = data.get("title")
-        genre  = data.get("genre")
-        if not url:
-            h._json(400, {"error": "Missing url"})
+        url = data.get("url", "")
+        if not url or not isinstance(url, str):
+            _refuse(h, 400, "bad_request", "Missing url")
             return
+        fields = {}
+        for k in ("artist", "album", "title", "genre"):
+            v = data.get(k)
+            if v is None:
+                continue
+            # Set, never clear: '' would blank the row now and be undone by
+            # the next scan (NULL = no override), so it is refused.
+            if not isinstance(v, str) or not v.strip():
+                _refuse(h, 400, "bad_request", f"{k} must be a non-empty string")
+                return
+            fields[k] = v.strip()
         # year may be: omitted (don't touch), an int (set), or null
         # (clear the override). _SENTINEL distinguishes "not in body"
-        # from "explicitly null".
+        # from "explicitly null". Only pass it when it was in the body —
+        # this handler's _SENTINEL is not update_track_meta's _YEAR_UNSET
+        # (passing it once broke every edit; fixed 2026-06-01).
         year_raw = data.get("year", _SENTINEL)
-        year_arg = _SENTINEL
+        if year_raw is not _SENTINEL and year_raw is not None:
+            try:
+                y = int(year_raw)
+            except (TypeError, ValueError):
+                _refuse(h, 400, "bad_request", "year must be an integer or null")
+                return
+            if y < 1900 or y > 2100:
+                _refuse(h, 400, "bad_request", "year must be between 1900 and 2100")
+                return
+            year_raw = y
         if year_raw is not _SENTINEL:
-            if year_raw is None:
-                year_arg = None
-            else:
-                try:
-                    y = int(year_raw)
-                except (TypeError, ValueError):
-                    h._json(400, {"error": "year must be an integer or null"})
-                    return
-                if y < 1900 or y > 2100:
-                    h._json(400, {"error": "year must be between 1900 and 2100"})
-                    return
-                year_arg = y
-        # Only pass `year` when it was actually in the body. Passing this
-        # handler's `_SENTINEL` would NOT match update_track_meta's own
-        # `_YEAR_UNSET` sentinel, so it'd be mistaken for a real value and
-        # fail to bind ("type 'object' is not supported") — breaking every
-        # edit that doesn't change the year. (Fixed 2026-06-01.)
-        meta_kwargs = {"artist": artist, "album": album, "title": title,
-                       "genre": genre}
-        if year_raw is not _SENTINEL:
-            meta_kwargs["year"] = year_arg   # None (clear) or validated int
-        ok = _st.DB.update_track_meta(url, **meta_kwargs)
-        fields = [k for k, v in [('artist', artist), ('album', album),
-                                 ('title', title), ('genre', genre)]
-                  if v is not None]
-        if year_arg is not _SENTINEL:
-            fields.append(f"year={year_arg}")
-        log.info(f"edit_track: {url[:60]}  fields={fields}")
-        h._json(200, {"ok": ok})
+            fields["year"] = year_raw
+        res = _st.DB.edit_track_meta(url, **fields)
+        if not res["found"]:
+            _refuse(h, 404, "track_not_found", "Not a track in the library")
+            return
+        log.info(f"edit_track: {url[:60]}  fields={sorted(fields)}  "
+                 f"changed={res['changed']}")
+        row = _edited_row(url)
+        gen = _st.DB.library_state(_st.DB.track_by_url(url)["udn"])
+        h._json(200, {"ok": True, "changed": res["changed"],
+                      "generation": gen["generation"], "track": row})
     except Exception as e:
         log.exception(f"edit_track error: {e}")
-        h._json(500, {"error": str(e)})
+        h._json(500, {"ok": False, "code": "error", "error": str(e)})

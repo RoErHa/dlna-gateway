@@ -65,6 +65,10 @@ try:
     from beets_enrich import trigger_reindex
 except ImportError:                                  # pragma: no cover
     from tools.beets_enrich import trigger_reindex
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
 
 _DEFAULT_DB = Path(__file__).resolve().parent.parent / "library.db"
 _DEFAULT_GATEWAY = "http://127.0.0.1:8765"
@@ -106,6 +110,9 @@ def _count_acoustid(conn: sqlite3.Connection) -> int:
 
 def _delete_acoustid(conn: sqlite3.Connection) -> int:
     """Delete ONLY source='acoustid' rows. Returns rows deleted."""
+    urls = [r[0] for r in conn.execute(
+        "SELECT url FROM metadata_overrides WHERE source='acoustid'")]
+    _bump_generation(conn, urls)
     cur = conn.execute(
         "DELETE FROM metadata_overrides WHERE source='acoustid'")
     conn.commit()

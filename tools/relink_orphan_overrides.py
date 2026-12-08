@@ -38,6 +38,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from collections.abc import Iterable
 
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
+
 _REPO = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO / "library.db"
 
@@ -171,6 +176,8 @@ def relink(conn: sqlite3.Connection, apply: bool) -> dict:
         consumed.add(new_url)
         stats["relinked"] += 1
 
+    if apply and consumed:
+        _bump_generation(conn, consumed)
     return stats
 
 

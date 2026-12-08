@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 
 from dlna_library_overrides import OverridesMixin
+from dlna_loose_album import album_id_sql
 from dlna_library_sql import (
     _dur_to_secs,
     _is_localfs,
@@ -38,13 +39,14 @@ class TracksMixin(OverridesMixin):
             return row[0] if row else 0
     def album_count(self, udn: str) -> int:
         """Number of albums for the source's browse view. LocalFs counts
-        distinct FOLDERS (album_key) — matching the folder-grouped Albums
-        list; other sources count distinct (artist, album) pairs."""
+        distinct FOLDERS (album_key), plus each root-level file's loose
+        album (dlna_loose_album) — matching the Albums list; other sources
+        count distinct (artist, album) pairs."""
         with self._pool.read() as conn:
             if _is_localfs(udn):
                 row = conn.execute(
-                    "SELECT COUNT(DISTINCT album_key) FROM tracks "
-                    "WHERE udn=? AND album_key != ''", (udn,)).fetchone()
+                    f"SELECT COUNT(DISTINCT {album_id_sql('tracks')}) "
+                    "FROM tracks WHERE udn=?", (udn,)).fetchone()
             else:
                 row = conn.execute(
                     "SELECT COUNT(*) FROM "

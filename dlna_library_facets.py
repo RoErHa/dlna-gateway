@@ -27,6 +27,7 @@ from dlna_library_sql import (
     _localfs_album_group,
     _localfs_album_name,
 )
+from dlna_loose_album import album_id_sql
 
 log = logging.getLogger("dlna.library")
 
@@ -77,20 +78,21 @@ class FacetsMixin:
         with self._pool.read() as conn:
             if _is_localfs(udn):
                 rows = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {_localfs_album_name("t")} as album,
                               {_localfs_album_artist("t")} as artist,
                               COUNT(*) as track_count,
                               MAX(t.art) as art
                        FROM tracks t
-                       WHERE t.udn=? AND t.album_key != ''
-                         AND t.album_key IN (
-                             SELECT album_key FROM tracks
-                              WHERE udn=? AND genre=? AND album_key != '')
+                       WHERE t.udn=?
+                         AND ((t.album_key != '' AND t.album_key IN (
+                                 SELECT album_key FROM tracks
+                                  WHERE udn=? AND genre=? AND album_key != ''))
+                              OR (t.album_key = '' AND t.genre = ?))
                          AND {dedup}
                        GROUP BY {_localfs_album_group("t")}
                        ORDER BY album COLLATE NOCASE""",
-                    (udn, udn, genre)).fetchall()
+                    (udn, udn, genre, genre)).fetchall()
             else:
                 rows = conn.execute(
                     f"""SELECT t.album,
@@ -141,22 +143,27 @@ class FacetsMixin:
                 # (tracks aliased t2 there; metadata_overrides stays m).
                 eff2 = eff.replace("t.year", "t2.year")
                 rows = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {_localfs_album_name("t")} as album,
                               {_localfs_album_artist("t")} as artist,
                               COUNT(*) as track_count,
                               MAX(t.art) as art
                        FROM tracks t
-                       WHERE t.udn = ? AND t.album_key != ''
-                         AND t.album_key IN (
-                             SELECT t2.album_key FROM tracks t2
-                        LEFT JOIN metadata_overrides m ON m.url = t2.url
-                             WHERE t2.udn = ? AND t2.album_key != ''
-                               AND ({eff2} / 10) * 10 = ?)
+                       WHERE t.udn = ?
+                         AND ((t.album_key != '' AND t.album_key IN (
+                                 SELECT t2.album_key FROM tracks t2
+                            LEFT JOIN metadata_overrides m ON m.url = t2.url
+                                 WHERE t2.udn = ? AND t2.album_key != ''
+                                   AND ({eff2} / 10) * 10 = ?))
+                              OR (t.album_key = '' AND {album_id_sql("t")} IN (
+                                 SELECT {album_id_sql("t2")} FROM tracks t2
+                            LEFT JOIN metadata_overrides m ON m.url = t2.url
+                                 WHERE t2.udn = ? AND t2.album_key = ''
+                                   AND ({eff2} / 10) * 10 = ?)))
                          AND {dedup}
                        GROUP BY {_localfs_album_group("t")}
                        ORDER BY album COLLATE NOCASE""",
-                    (udn, udn, decade)).fetchall()
+                    (udn, udn, decade, udn, decade)).fetchall()
             else:
                 rows = conn.execute(
                     f"""SELECT t.album,

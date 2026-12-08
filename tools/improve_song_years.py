@@ -96,6 +96,11 @@ import urllib.request
 from pathlib import Path
 from collections.abc import Iterable
 
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
+
 _REPO = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO / "library.db"
 
@@ -324,6 +329,7 @@ def _eff_year_now(conn: sqlite3.Connection, url: str) -> int | None:
 def run_apply(conn: sqlite3.Connection, verbose: bool) -> dict:
     conn.row_factory = sqlite3.Row
     stats = {"checked": 0, "applied": 0, "already_ok": 0, "skipped_manual": 0}
+    applied_urls: list = []
     # For each cached song with a hit, find tracks whose effective
     # year is later than the cached year and update them.
     cur = conn.execute(
@@ -361,10 +367,14 @@ def run_apply(conn: sqlite3.Connection, verbose: bool) -> dict:
                 "updated_at=datetime('now')",
                 (mb_year, r["url"]))
             stats["applied"] += 1
+            applied_urls.append(r["url"])
             if verbose:
                 print(f"  applied {mb_year} to '{r['artist'][:25]}' / "
                       f"'{r['title'][:35]}'  (was eff={current_eff})")
         # Single commit per group keeps things bounded.
+        conn.commit()
+    if applied_urls:
+        _bump_generation(conn, applied_urls)
         conn.commit()
     return stats
 

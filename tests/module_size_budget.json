@@ -107,6 +107,7 @@
     "dlna_localfs_server.py": 400,
     "dlna_localfs_watch.py": 400,
     "dlna_localfs_wiring.py": 400,
+    "dlna_loose_album.py": 400,
     "dlna_lyrics.py": 400,
     "dlna_mbid.py": 400,
     "dlna_photos.py": 400,

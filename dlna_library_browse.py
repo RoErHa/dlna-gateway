@@ -35,7 +35,9 @@ from dlna_library_sql import (
     _localfs_album_group,
     is_own_album,
     _localfs_album_name,
+    artist_album_count,
 )
+from dlna_loose_album import album_id_sql, is_loose, loose_match_sql
 
 log = logging.getLogger("dlna.library")
 
@@ -65,7 +67,7 @@ class BrowseMixin(SearchMixin):
         with self._pool.read() as conn:
             rows = conn.execute(
                 f"""SELECT t.artist,
-                          COUNT(DISTINCT t.album) as album_count,
+                          {artist_album_count(udn)} as album_count,
                           COUNT(*) as track_count,
                           MAX(t.art) as art
                    FROM tracks t
@@ -102,6 +104,16 @@ class BrowseMixin(SearchMixin):
                 f"{_EFFECTIVE_YEAR} as year, NULLIF(t.year, 0) as year_edition, "
                 "'audio' as type")
         with self._pool.read() as conn:
+            if is_loose(album_key):
+                # A root-level file's album (dlna_loose_album): one
+                # artist, so no narrowing; each file resumes by its URL.
+                rows = conn.execute(
+                    f"""SELECT {cols} FROM tracks t
+                  LEFT JOIN (SELECT url, year FROM metadata_overrides) m ON m.url = t.url
+                       WHERE t.udn=? AND {loose_match_sql("t")} AND {dedup}
+                       ORDER BY t.file_path COLLATE NOCASE, t.title""",
+                    (udn, album_key)).fetchall()
+                return [dict(r, book_key=r["url"]) for r in rows]
             if album_key:
                 base = f"""SELECT {cols} FROM tracks t
                        LEFT JOIN (SELECT url, year FROM metadata_overrides) m ON m.url = t.url
@@ -164,7 +176,7 @@ class BrowseMixin(SearchMixin):
         with self._pool.read() as conn:
             if _is_localfs(udn):
                 rows = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {_localfs_album_name("t")} as album,
                               {_localfs_album_artist("t")} as artist,
                               COUNT(*) as track_count,
@@ -173,7 +185,7 @@ class BrowseMixin(SearchMixin):
                               {_ALBUM_ORIGINAL_YEAR} as year_original
                        FROM tracks t
                   LEFT JOIN (SELECT url, year FROM metadata_overrides) m ON m.url = t.url
-                       WHERE t.udn=? AND t.album_key != ''
+                       WHERE t.udn=?
                          AND {dedup}
                        GROUP BY {_localfs_album_group("t")}
                        ORDER BY {order_sql}{page_sql}""",
@@ -222,7 +234,7 @@ class BrowseMixin(SearchMixin):
         with self._pool.read() as conn:
             if _is_localfs(udn):
                 rows = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {_localfs_album_name("t")} as album,
                               ? as artist,
                               SUM(CASE WHEN t.artist=? THEN 1 ELSE 0 END)
@@ -234,17 +246,18 @@ class BrowseMixin(SearchMixin):
                               {_ALBUM_ORIGINAL_YEAR} as year_original
                        FROM tracks t
                        LEFT JOIN (SELECT url, year FROM metadata_overrides) m ON m.url = t.url
-                       WHERE t.udn=? AND t.album_key != ''
-                         AND t.album_key IN (
-                             SELECT album_key FROM tracks
-                              WHERE udn=? AND artist=? AND album_key != '')
+                       WHERE t.udn=?
+                         AND ((t.album_key != '' AND t.album_key IN (
+                                 SELECT album_key FROM tracks
+                                  WHERE udn=? AND artist=? AND album_key != ''))
+                              OR (t.album_key = '' AND t.artist = ?))
                          AND {dedup}
                        GROUP BY {_localfs_album_group("t")}
                        HAVING track_count > 0
                        ORDER BY {_ALBUM_EDITION_YEAR} IS NULL,
                                 {_ALBUM_EDITION_YEAR},
                                 album COLLATE NOCASE""",
-                    (artist, artist, udn, udn, artist)).fetchall()
+                    (artist, artist, udn, udn, artist, artist)).fetchall()
                 # `own` separates their records from the compilations
                 # they merely appear on — decided here so every surface
                 # reads the same rule.
@@ -304,7 +317,8 @@ class BrowseMixin(SearchMixin):
             if mode == "artists":
                 total, rows = _q(
                     "artist",
-                    "artist, COUNT(DISTINCT album) as album_count, COUNT(*) as track_count, MAX(art) as art",
+                    f"artist, {artist_album_count(udn, 'tracks')} as album_count, "
+                    "COUNT(*) as track_count, MAX(art) as art",
                     "GROUP BY artist")
                 items = [dict(r) for r in rows]
             elif mode == "albums" and _is_localfs(udn):
@@ -321,13 +335,13 @@ class BrowseMixin(SearchMixin):
                 # 1:1 on url, so grouping is unaffected.
                 base = (f"FROM tracks t "
                         f"LEFT JOIN (SELECT url, year FROM metadata_overrides) m ON m.url = t.url "
-                        f"WHERE t.udn=? AND t.album_key!='' "
+                        f"WHERE t.udn=? "
                         f"AND {dedup} GROUP BY {_localfs_album_group('t')} HAVING 1=1 {having}")
                 total = conn.execute(
-                    f"SELECT COUNT(*) FROM (SELECT t.album_key {base})",
+                    f"SELECT COUNT(*) FROM (SELECT 1 {base})",
                     params).fetchone()[0]
                 rows = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {name} as album,
                               {artist_expr} as artist,
                               COUNT(*) as track_count, MAX(t.art) as art,

@@ -45,6 +45,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from collections.abc import Iterable
 
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
+
 _REPO = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO / "library.db"
 
@@ -107,6 +112,8 @@ def delete_suspects(conn: sqlite3.Connection,
         cur.execute("DELETE FROM metadata_overrides WHERE url=? "
                     "AND source='acoustid'", (s["url"],))
         n += cur.rowcount or 0
+    if n:
+        _bump_generation(conn, [s["url"] for s in suspects])
     return n
 
 

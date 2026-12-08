@@ -25,7 +25,9 @@ from dlna_library_sql import (
     _localfs_album_artist,
     _localfs_album_group,
     _localfs_album_name,
+    artist_album_count,
 )
+from dlna_loose_album import album_id_sql
 
 log = logging.getLogger("dlna.library")
 
@@ -72,7 +74,7 @@ class SearchMixin(FacetsMixin):
 
             if _is_localfs(udn):
                 albums = conn.execute(
-                    f"""SELECT t.album_key,
+                    f"""SELECT {album_id_sql("t")} as album_key,
                               {_localfs_album_name("t")} as album,
                               {_localfs_album_artist("t")} as artist,
                               COUNT(*) as track_count,
@@ -80,7 +82,6 @@ class SearchMixin(FacetsMixin):
                        FROM tracks_fts f
                        JOIN tracks t ON t.id = f.rowid
                        WHERE tracks_fts MATCH ? AND t.udn = ?
-                         AND t.album_key != ''
                          AND {dedup}
                        GROUP BY {_localfs_album_group("t")}
                        ORDER BY album
@@ -101,20 +102,27 @@ class SearchMixin(FacetsMixin):
                        LIMIT 100""",
                     (fts_q, udn)).fetchall()
 
+            # The artists the query FOUND, counted over ALL their tracks:
+            # an artist row says what their page will show, whichever of
+            # their tracks matched (rAudio gateway-note-edits B).
             artists = conn.execute(
                 f"""SELECT t.artist,
-                          COUNT(DISTINCT t.album) as album_count,
+                          {artist_album_count(udn)} as album_count,
                           COUNT(*) as track_count,
                           MAX(t.art) as art
-                   FROM tracks_fts f
-                   JOIN tracks t ON t.id = f.rowid
-                   WHERE tracks_fts MATCH ? AND t.udn = ?
-                     AND t.artist != ''
+                   FROM tracks t
+                   WHERE t.udn = ? AND t.artist IN (
+                         SELECT DISTINCT t.artist
+                           FROM tracks_fts f
+                           JOIN tracks t ON t.id = f.rowid
+                          WHERE tracks_fts MATCH ? AND t.udn = ?
+                            AND t.artist != ''
+                          ORDER BY t.artist
+                          LIMIT 50)
                      AND {dedup}
                    GROUP BY t.artist
-                   ORDER BY t.artist
-                   LIMIT 50""",
-                (fts_q, udn)).fetchall()
+                   ORDER BY t.artist""",
+                (udn, fts_q, udn)).fetchall()
 
         return {
             "tracks":  [dict(r) for r in tracks],

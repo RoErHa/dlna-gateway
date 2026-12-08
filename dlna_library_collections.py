@@ -24,6 +24,7 @@ import time
 from dlna_book_key import SEP, book_key
 from dlna_library_playlists import PlaylistsMixin
 from dlna_library_worklist import WorklistMixin
+from dlna_loose_album import is_loose, loose_match_sql
 
 log = logging.getLogger("dlna.library")
 
@@ -173,7 +174,7 @@ class CollectionsMixin(PlaylistsMixin, WorklistMixin):
         favourite (album_key set) matches its tracks by FOLDER; others by
         (artist, album)."""
         with self._pool.read() as conn:
-            rows = conn.execute("""
+            rows = conn.execute(f"""
                 SELECT
                     f.artist,
                     f.album,
@@ -187,6 +188,8 @@ class CollectionsMixin(PlaylistsMixin, WorklistMixin):
                        ON (f.album_key != '' AND t.album_key = f.album_key)
                        OR (f.album_key  = '' AND t.artist = f.artist
                            AND t.album = f.album)
+                       OR (f.album_key LIKE '~loose:%'
+                           AND {loose_match_sql("t", "f.album_key")})
                 LEFT JOIN album_art aa
                        ON aa.artist = f.artist AND aa.album = f.album
                 GROUP BY f.artist, f.album, f.album_key
@@ -226,18 +229,25 @@ class CollectionsMixin(PlaylistsMixin, WorklistMixin):
     def position_get(self, album_key: str) -> dict | None:
         """The bookmark under this key. Asked for a FOLDER that holds
         several books (dlna_book_key), it answers with the newest bookmark
-        of any book in it — that is what the folder's ▶ Continue resumes."""
+        of any book in it — that is what the folder's ▶ Continue resumes.
+        Asked for a LOOSE album (a root-level file, dlna_loose_album), it
+        answers with the bookmark of its file, which is keyed by URL."""
         if not album_key:
             return None
-        prefix = album_key + SEP
+        cols = ("SELECT album_key, url, position_sec, duration_sec, "
+                "       finished, updated_at FROM playback_positions ")
+        newest = " ORDER BY updated_at DESC, rowid DESC LIMIT 1"
         with self._pool.read() as conn:
+            if is_loose(album_key):
+                r = conn.execute(
+                    cols + "WHERE album_key IN (SELECT t.url FROM tracks t "
+                    f"WHERE {loose_match_sql('t')})" + newest,
+                    (album_key,)).fetchone()
+                return dict(r) if r else None
+            prefix = album_key + SEP
             r = conn.execute(
-                "SELECT album_key, url, position_sec, duration_sec, "
-                "       finished, updated_at "
-                "FROM playback_positions WHERE album_key=? "
-                "   OR substr(album_key, 1, ?)=? "
-                "ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-                (album_key, len(prefix), prefix)).fetchone()
+                cols + "WHERE album_key=? OR substr(album_key, 1, ?)=?"
+                + newest, (album_key, len(prefix), prefix)).fetchone()
         return dict(r) if r else None
     def book_key_of(self, track: dict) -> str:
         """The resume key for one tracks row (dlna_book_key.book_key) —

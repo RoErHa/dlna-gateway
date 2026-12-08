@@ -21,6 +21,7 @@ import logging
 
 import dlna_shuffle
 from dlna_library_sql import FAVOURITES_ID
+from dlna_loose_album import loose_match_sql
 
 log = logging.getLogger("dlna.library")
 
@@ -54,7 +55,7 @@ class PlaysMixin:
         track of a favourite album (a LocalFs album is its FOLDER)."""
         with self._pool.read() as conn:
             rows = conn.execute(
-                """SELECT url FROM playlist_tracks WHERE pl_id = ?
+                f"""SELECT url FROM playlist_tracks WHERE pl_id = ?
                    UNION
                    SELECT t.url FROM album_favourites f
                      JOIN tracks t ON t.album_key = f.album_key
@@ -62,7 +63,11 @@ class PlaysMixin:
                    UNION
                    SELECT t.url FROM album_favourites f
                      JOIN tracks t ON t.artist = f.artist AND t.album = f.album
-                    WHERE f.album_key = ''""",
+                    WHERE f.album_key = ''
+                   UNION
+                   SELECT t.url FROM album_favourites f
+                     JOIN tracks t ON {loose_match_sql("t", "f.album_key")}
+                    WHERE f.album_key LIKE '~loose:%'""",
                 (FAVOURITES_ID,)).fetchall()
         return {r["url"] for r in rows}
 

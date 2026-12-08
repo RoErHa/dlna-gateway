@@ -20,10 +20,41 @@ Survives `clear(udn)`: it counts changes, it is not derived from `tracks`.
 """
 from __future__ import annotations
 
+import logging
+import sqlite3
+
+log = logging.getLogger("dlna.library")
+
 _BUMP = ("INSERT INTO library_generation (udn, generation, changed_at) "
          "VALUES (?, 1, strftime('%s','now')) "
          "ON CONFLICT(udn) DO UPDATE SET generation = generation + 1, "
          "changed_at = strftime('%s','now')")
+
+
+def bump_for_urls(conn, urls) -> list:
+    """+1 for every library holding one of `urls`, ONCE each, on the
+    caller's connection — for tools that change track metadata outside a
+    scan (a year fix, a relink, dropping overrides): call it once per run
+    with every url the run changed, before the commit. Without it the
+    change never reaches a client: the generation is what the 30 s check
+    turns into a `library` event (rAudio gateway-note-edits A). Returns
+    the udns bumped. A database without the table (an old copy, a tool's
+    test fixture) is left alone."""
+    urls = list(dict.fromkeys(u for u in urls if u))
+    udns: set = set()
+    try:
+        for i in range(0, len(urls), 500):
+            chunk = urls[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            udns.update(r[0] for r in conn.execute(
+                f"SELECT DISTINCT udn FROM tracks WHERE url IN ({marks})",
+                chunk))
+        for udn in sorted(udns):
+            conn.execute(_BUMP, (udn,))
+    except sqlite3.OperationalError as e:
+        log.info(f"library generation not bumped: {e}")
+        return []
+    return sorted(udns)
 
 
 class GenerationMixin:

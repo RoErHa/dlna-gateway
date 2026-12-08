@@ -253,6 +253,59 @@ tags reproduces it exactly. Guarded by
 `tests/test_album_grouping.py::TestUntaggedFolderIsNotOneAlbum` and
 `::TestNarrowingLeavesRealAlbumsAlone`.
 
+### A file with no folder: the tags decide (2026-12-08)
+
+An album is a folder — so what is the album of a file straight in the root
+of the music or audiobook folder? `_album_key_for` answers `''`, and for
+fifteen months every album list read `''` as "no album" (`album_key != ''`
+in all six folder-album queries). Nobody decided that; it was the cheap way
+out of a rule with no answer, and it had two visible costs, found by
+rAudio's `gateway-note-edits.md` after a PWA tag edit:
+
+- **The counts disagreed.** The artist row counted album NAMES, so a
+  corrected root-level Del Amitri track made it say "2 albums"; the page,
+  which lists folders, showed 1.
+- **Root-level files were unreachable except through search.** Measured
+  2026-12-08: 5 music files and **11 single-file audiobooks** (three Gene
+  Wolfe novels, Cixin Liu, Huxley, Schwab, …) in no Albums list, on no
+  author page, not in the 🌐 view, not on the Naim, not in CarPlay.
+
+The rule (`dlna_loose_album.py`): **no folder → the tags decide.** A
+root-level file's album is `(artist, album)`, the same rule every UPnP
+source uses; a blank album tag falls back to the title. Things that are
+load-bearing:
+
+- **Artist plus album.** Album alone would merge two root files tagged
+  "Greatest Hits" by different artists — the trap folder identity exists to
+  avoid.
+- **Computed on READ, never stored.** An edit changes a track's tags, not
+  its `album_key`; a stored loose key would be stale after the first edit.
+  The key is `~loose:<len(artist)>:<artist>/<album or title>`: the length
+  prefix makes it collision-free without a control character (it travels in
+  JSON and inside the base64 Naim/Subsonic ids). `album_id_sql()` and
+  `loose_key()` are the same rule twice; `tests/test_loose_albums.py`
+  checks one against the other in SQLite.
+- **Track rows keep `album_key = ''`.** A book's resume slot is derived from
+  a track's key (`dlna_book_key`, the PWA's `_abBookKey`, rAudio's
+  `Track.bookKey`), and a root-level book resumes by its URL. Only album
+  ROWS carry the loose key; `position_get` maps it back to the URLs, and
+  `/api/positions` gives such a book `folder: <loose key>`.
+- **Membership has two halves.** "Folders holding a track of X" stays
+  `album_key IN (…)` on the index; the loose half is a separate `OR
+  (album_key = '' AND …)`, because a bare `album_id IN (…)` loses the index
+  and an inner `album_key IN (…)` that admits `''` matches EVERY root file.
+- **An artist row counts what their page lists** (`artist_album_count`):
+  distinct folder-or-loose albums holding their tracks, appearances
+  included. Search's artist rows count the artist's whole library.
+
+Cost on the reference library: the Albums views 5–10% slower (all albums
+49 → 54 ms, letter M 86 → 93 ms), an artist page 0.5 → 3 ms. The flip side
+of computing the key: editing a loose file's artist or album moves it to a
+new key, so a favourite or hand-set 🌐 language under the old key stops
+matching (shows 0 tracks, like a deleted folder). Known limit: Subsonic
+SONG objects of a root-level file keep the old `(artist, album)` id.
+Contract for clients: `docs/gateway-contract-edits.md`.
+
 ### Missing artist tags — infer, or hand it over (2026-08-25)
 
 Some tracks carry no artist tag. Two questions follow, and they must be

@@ -36,6 +36,7 @@ from dlna_library_sql import (
     _localfs_album_group,
     _localfs_album_name,
 )
+from dlna_loose_album import album_id_sql, is_loose, loose_key, loose_match_sql
 
 SOURCES = ("tag", "manual")
 
@@ -81,13 +82,17 @@ class LanguagesMixin:
         names: dict = defaultdict(set)
         where, args = "udn=?", [udn]
         if album_key is not None:
-            where, args = "udn=? AND album_key=?", [udn, album_key]
+            match = (loose_match_sql("tracks") if is_loose(album_key)
+                     else "album_key=?")
+            where, args = f"udn=? AND {match}", [udn, album_key]
         with self._pool.read() as conn:
             for r in conn.execute(
-                    "SELECT DISTINCT album_key, title, album, artist "
-                    f"FROM tracks WHERE {where}", args):
+                    f"SELECT DISTINCT {album_id_sql('tracks')} AS album_key, "
+                    f"title, album, artist FROM tracks WHERE {where}", args):
                 key = r["album_key"]
-                texts[key].update((r["title"], r["album"], *key.split("/")))
+                # A loose key is not a path: its words are the tags.
+                folders = () if is_loose(key) else key.split("/")
+                texts[key].update((r["title"], r["album"], *folders))
                 names[key].add(r["artist"])
             for key, author in conn.execute(
                     "SELECT album_key, author FROM book_meta "
@@ -119,12 +124,13 @@ class LanguagesMixin:
         the edit form: {album_key, language, source, detected}. `detected`
         is what the words say regardless of any stored row, so the form
         can offer "Auto" honestly. None when the track is not a book
-        under `books_udn`, or is a root-level file (no folder to key)."""
+        under `books_udn`. A root-level single-file book keys by its loose
+        album (dlna_loose_album) — the key its row in the lists carries."""
         track = self.track_by_url(url)
-        if (not track or not books_udn or track["udn"] != books_udn
-                or not track["album_key"]):
+        if not track or not books_udn or track["udn"] != books_udn:
             return None
-        key = track["album_key"]
+        key = track["album_key"] or loose_key(
+            track["artist"], track["album"], track["title"])
         texts, names, asserted = self._book_evidence(books_udn, key)
         detected = detect_language(texts[key], names[key])
         lang, src = asserted.get(key, (detected, "detected"))
@@ -137,7 +143,7 @@ class LanguagesMixin:
         t = "t"
         with self._pool.read() as conn:
             rows = conn.execute(
-                f"""SELECT t.album_key,
+                f"""SELECT {album_id_sql(t)} as album_key,
                            {_localfs_album_name(t)} as album,
                            {_localfs_album_artist(t)} as artist,
                            COUNT(*) as track_count, MAX(t.art) as art,
@@ -146,7 +152,7 @@ class LanguagesMixin:
                     FROM tracks t
                     LEFT JOIN (SELECT url, year FROM metadata_overrides) m
                            ON m.url = t.url
-                    WHERE t.udn=? AND t.album_key!='' AND {_dedup_clause(t)}
+                    WHERE t.udn=? AND {_dedup_clause(t)}
                     GROUP BY {_localfs_album_group(t)}
                     ORDER BY album COLLATE NOCASE""", (udn,)).fetchall()
         return [dict(r) for r in rows]

@@ -19,6 +19,8 @@ form still works unchanged.
 """
 import re
 
+from dlna_loose_album import album_id_sql
+
 FAVOURITES_ID = "__favourites__"
 
 
@@ -96,6 +98,18 @@ VARIOUS_ARTISTS = "Various Artists"
 UNKNOWN_ARTISTS_PLAYLIST = "- Unknown Artists -"
 
 
+def artist_album_count(udn: str, a: str = "t") -> str:
+    """SQL aggregate for an artist row's `album_count`. On LocalFs it
+    counts what `artist_albums` LISTS — one per folder (or loose album)
+    holding a track of theirs — so the number on the artist row is the
+    number of rows on their page (rAudio gateway-note-edits B). Counting
+    album NAMES had a root-level track add an album the page never
+    showed. Other sources keep counting names, as their lists do."""
+    if _is_localfs(udn):
+        return f"COUNT(DISTINCT {album_id_sql(a)})"
+    return f"COUNT(DISTINCT {a}.album)"
+
+
 def _localfs_album_leaf(a: str = "t") -> str:
     """SQL: the folder's own leaf name — the segment of `album_key` after
     the last '/'. `rtrim(path, replace(path,'/',''))` strips back to and
@@ -116,8 +130,13 @@ def _localfs_album_name(a: str = "t") -> str:
 
     Blanks are not a second name: since a stray with no album tag can join
     its artist's tagged album (`_localfs_album_group`), 12 tracks tagged X
-    plus 1 untagged are still album X, not a disagreement."""
-    return (f"CASE WHEN COUNT(DISTINCT NULLIF({a}.album,''))=1 "
+    plus 1 untagged are still album X, not a disagreement.
+
+    A root-level (LOOSE) album has no folder leaf: its name is its album
+    tag, or the file's title when that is blank (dlna_loose_album)."""
+    return (f"CASE WHEN MAX({a}.album_key)='' "
+            f"     THEN COALESCE(NULLIF(MAX({a}.album),''), MAX({a}.title)) "
+            f"     WHEN COUNT(DISTINCT NULLIF({a}.album,''))=1 "
             f"     THEN MAX({a}.album) "
             f"     ELSE {_localfs_album_leaf(a)} END")
 
@@ -177,9 +196,13 @@ def _localfs_album_group(a: str = "t") -> str:
     is untouched: there, no untagged artist also has a tagged track. The
     test is per ARTIST, never "does anything in this folder name an
     album?" — that question is the one the drawer's four tagged strays
-    answered yes to. Backed by idx_tracks_udn_album_key."""
-    return (f"{a}.album_key, "
-            f"CASE WHEN COALESCE({a}.album,'')='' AND NOT EXISTS ("
+    answered yes to. Backed by idx_tracks_udn_album_key.
+
+    A root-level file has no folder: it groups by its loose key, i.e. its
+    tags (dlna_loose_album, 2026-12-08). Callers SELECT
+    `album_id_sql(a) AS album_key` so the row carries the same id."""
+    return (f"{album_id_sql(a)}, "
+            f"CASE WHEN {a}.album_key<>'' AND COALESCE({a}.album,'')='' AND NOT EXISTS ("
             f"       SELECT 1 FROM tracks {a}_s"
             f"        WHERE {a}_s.udn={a}.udn AND {a}_s.album_key={a}.album_key"
             f"          AND COALESCE({a}_s.artist,'')=COALESCE({a}.artist,'')"

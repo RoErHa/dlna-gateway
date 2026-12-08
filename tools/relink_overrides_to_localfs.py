@@ -61,6 +61,11 @@ import sys
 import time
 import unicodedata
 
+try:
+    from generation_bump import report as _bump_generation
+except ImportError:                                  # pragma: no cover
+    from tools.generation_bump import report as _bump_generation
+
 _LOCALFS_STREAM_RE = re.compile(r"/localfs/stream/([0-9a-f]+)$")
 
 # A (artist, title) key matching more than this many tracks is almost
@@ -227,6 +232,9 @@ def apply_plan(conn: sqlite3.Connection, plan: dict,
             for url in plan["unmatched"]:
                 conn.execute("DELETE FROM metadata_overrides WHERE url=?",
                              (url,))
+        _bump_generation(conn, [new for _old, new in plan["heal"]]
+                         + [u for u, _y in plan["fill"]]
+                         + [u for u, _y in plan["insert"]])
 
 
 def main(argv=None) -> int:
