@@ -127,9 +127,8 @@ What the PWA does, and what proved right in use:
   `folder: <loose key>` so Continue can open it.
 - **The 📂 list is not on the Service Worker's cache list, and must not be
   cached by rAudio either**: after a save it has to be the new list.
-- **Subsonic (Amperfy) is behind:** its song `albumId` for a root-level
-  file is still the old `(artist, album)` id. Not rAudio's surface; noted so
-  a mismatch seen in Amperfy isn't read as a rAudio bug.
+- **Subsonic (Amperfy) caught up in 2.7.1:** a root-level file's song
+  `albumId` now equals its loose album's id. Not rAudio's surface.
 
 ## How to check it (curl, over Tailscale)
 

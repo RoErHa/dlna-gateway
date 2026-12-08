@@ -37,6 +37,7 @@ from api_subsonic_ids import (
     _track_id_decode,
 )
 from api_subsonic_proto import ERR_NOT_FOUND, _fail
+from dlna_loose_album import is_loose, loose_match_sql
 
 log = logging.getLogger("dlna.api.subsonic")
 
@@ -65,7 +66,14 @@ def _cover_art_candidates(sid: str) -> list:
         if decoded:
             artist, album, album_key = decoded
             with _proto.DB._pool.read() as c:
-                if album_key:
+                if is_loose(album_key):
+                    # A root-level file's album: art lives on its own file(s).
+                    rows = c.execute(
+                        "SELECT DISTINCT art FROM tracks t WHERE "
+                        f"{loose_match_sql('t')} AND art != '' "
+                        "ORDER BY url LIMIT 12", (album_key,)).fetchall()
+                    out = [r["art"] for r in rows]
+                elif album_key:
                     # LocalFs folder identity: art lives on the folder's tracks.
                     rows = c.execute(
                         "SELECT DISTINCT art FROM tracks WHERE album_key=? "

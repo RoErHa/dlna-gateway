@@ -302,8 +302,11 @@ Cost on the reference library: the Albums views 5–10% slower (all albums
 49 → 54 ms, letter M 86 → 93 ms), an artist page 0.5 → 3 ms. The flip side
 of computing the key: editing a loose file's artist or album moves it to a
 new key, so a favourite or hand-set 🌐 language under the old key stops
-matching (shows 0 tracks, like a deleted folder). Known limit: Subsonic
-SONG objects of a root-level file keep the old `(artist, album)` id.
+matching (shows 0 tracks, like a deleted folder). Subsonic SONG objects
+of a root-level file computed their album id from the bare track row, which
+says `album_key = ''`, so Amperfy filed the song apart from the album it had
+just listed; since 2.7.1 `api_subsonic_ids._song_album` names the album the
+way the album rows do (`tests/test_subsonic_loose.py` (10)).
 Contract for clients: `docs/gateway-contract-edits.md`.
 
 ### Missing artist tags — infer, or hand it over (2026-08-25)

@@ -26,12 +26,20 @@ UUIDs are already safe, so wrapping them would only obscure them.
 so non-LocalFs ids stay byte-identical to the pre-2026-07 two-field form (no
 client cache churn) while a Various-Artists compilation still round-trips as
 one folder-album.
+
+A ROOT-LEVEL file (no folder, dlna_loose_album) is an album by its tags:
+its album rows carry `~loose:…` as that third field, and since 2.7.1 its
+song objects do too (`_song_album`), so `albumId`/`parent` name the album
+the album lists show. Track rows keep `album_key = ''` (a root book
+resumes by url), which is why the song side has to compute it.
 """
 import base64
 import binascii
 import logging
 
 import api_subsonic_proto as _proto
+from dlna_library_sql import _is_localfs
+from dlna_loose_album import loose_key
 
 log = logging.getLogger("dlna.api.subsonic")
 
@@ -162,6 +170,29 @@ def _so_album(row: dict, *, with_artist_id: bool = True) -> dict:
     return out
 
 
+def _song_album(t: dict) -> tuple:
+    """(artist, album name, album_key) of the album a song is IN, spelled
+    the way the album rows spell it — Subsonic clients file songs under
+    albums by `albumId`, so the two ids must be byte-identical.
+
+    A LocalFs row with no folder (`album_key == ''`) is a loose album:
+    named by its album tag, else its title, keyed by `loose_key`. A row
+    that does not say its key, or a UPnP row, keeps the legacy pair."""
+    artist, album, ak = t.get("artist") or "", t.get("album") or "", t.get("album_key")
+    if ak == "" and _is_localfs_row(t):
+        return artist, album or (t.get("title") or ""), loose_key(
+            artist, album, t.get("title") or "")
+    return artist, album, ak or ""
+
+
+def _is_localfs_row(t: dict) -> bool:
+    if t.get("udn"):
+        return _is_localfs(t["udn"])
+    # album_tracks / search3 rows carry no udn; the LocalFs file server's
+    # url is the tell (a UPnP server's url never has this path).
+    return "/localfs/stream/" in (t.get("url") or "")
+
+
 def _so_song(t: dict) -> dict:
     # Subsonic stores duration in seconds (int). The gateway stores it
     # as the UPnP "H:MM:SS(.fff)" string; convert tolerantly.
@@ -177,14 +208,14 @@ def _so_song(t: dict) -> dict:
     except (ValueError, TypeError):
         secs = 0
 
-    t_ak  = t.get("album_key") or ""
-    t_aid = _album_id(t.get("artist", ""), t.get("album", ""), t_ak)
+    s_artist, s_album, s_ak = _song_album(t)
+    t_aid = _album_id(s_artist, s_album, s_ak)
     return {
         "id":       _track_id(t["url"]),
         "parent":   t_aid,
         "title":    t.get("title", "") or "",
         "artist":   t.get("artist", "") or "",
-        "album":    t.get("album", "") or "",
+        "album":    s_album,
         "duration": secs,
         "isDir":    False,
         "isVideo":  False,

@@ -75,9 +75,10 @@ to the file's title (a single-file book, a loose single).
   key no longer matches that album. The edit's `library` event tells rAudio to
   reload; a stale favourite shows with 0 tracks, the same as a deleted folder.
 
-Known limit: Subsonic song objects (`albumId`, `parent`) of a root-level file still
-use the old `(artist, album)` id, so Amperfy may file the song apart from the loose
-album its album list shows. Not rAudio's surface.
+Subsonic (Amperfy) follows since 2.7.1: a root-level file's song objects (`albumId`,
+`parent`, `coverArt`) carry the same loose id as its album row, and cover art for a
+loose album id is the file's own (`tests/test_subsonic_loose.py`). Not rAudio's
+surface.
 
 ## C. `POST /api/edit_track`
 

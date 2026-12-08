@@ -1912,7 +1912,10 @@ encoding and connection steps: **[docs/SUBSONIC.md](docs/SUBSONIC.md)**.
 - Ids: `tr:<b64 url>`, `al:<b64 artist\0album[\0album_key]>` (third field
   ONLY when `album_key` is set — keeps non-LocalFs ids byte-identical),
   `ar:<b64>`, `pl:<id>`, `rs:<station_uuid>`. search3 album entries must
-  carry `album_key`; match by id, not by name.
+  carry `album_key`; match by id, not by name. A song's `albumId` must EQUAL
+  its album row's id: a root-level file's is its `~loose:` key, computed by
+  `_song_album` because the track row says `album_key = ''` (2.7.1,
+  `tests/test_subsonic_loose.py` (10)).
 - `updatePlaylist`: every `songIndexToRemove` means the list as the client
   saw it (ONE reading), and removals come before additions — "remove all,
   add all" is how a client reorders. A track in both is moved, never deleted
